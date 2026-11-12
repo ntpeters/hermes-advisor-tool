@@ -189,7 +189,14 @@ def _call_model(s: Dict[str, Any], messages: List[Dict[str, Any]], purpose: str)
         max_tokens=int(s["max_tokens"]), timeout=float(s["timeout"]), reasoning_config=reasoning,
     )
     choice = resp.choices[0].message
-    return (choice.content or ""), getattr(resp, "model", None) or s.get("model") or "main"
+    text = choice.content or ""
+    if not text.strip():
+        # An empty answer is a failure, not advice: callers turn this into "advisor unavailable".
+        reason = getattr(resp.choices[0], "finish_reason", None)
+        thinking = len(str(getattr(choice, "reasoning", "") or ""))
+        raise RuntimeError(f"advisor model returned no text (finish_reason={reason}, reasoning_chars={thinking}, "
+                           f"effort={s.get('reasoning_effort')})")
+    return text, getattr(resp, "model", None) or s.get("model") or "main"
 
 
 # ---------------------------------------------------------------- entry points
@@ -221,9 +228,23 @@ def handle_slash(raw_args: str) -> str:
         return f"advisor unavailable: {exc}"
 
 
+def _typesafe_key() -> str:
+    """The profile's key. A multi-profile gateway keeps each profile's .env in a secret
+    scope, not in os.environ, so a bare os.environ read finds nothing there."""
+    try:
+        from hermes_cli.config import get_env_value
+        val = get_env_value("TYPESAFE_API_KEY")
+        if val and val.strip():
+            return val.strip()
+    except Exception:
+        logger.debug("advisor: scoped env read failed", exc_info=True)
+    return os.environ.get("TYPESAFE_API_KEY", "").strip()
+
+
 def jev_score(text: str, timeout: float = 4.0) -> Optional[float]:
-    key = os.environ.get("TYPESAFE_API_KEY", "").strip()
+    key = _typesafe_key()
     if not key:
+        logger.info("advisor: jev gate skipped: no TYPESAFE_API_KEY for this profile")
         return None
     import httpx
     try:
@@ -243,6 +264,8 @@ def on_pre_llm_call(session_id: str = "", user_message: Any = None, conversation
     remember(session_id, messages, sender_id)
     s = settings()
     mode = str(s["mode"]).lower()
+    logger.debug("advisor: gate hook platform=%s sender=%s mode=%s chars=%d",
+                platform or "-", sender_id or "-", mode, len(_text(user_message).strip()))
     if mode not in ("nudge", "auto"):
         return None
     if s["platforms"] and platform not in s["platforms"]:
@@ -255,14 +278,16 @@ def on_pre_llm_call(session_id: str = "", user_message: Any = None, conversation
         if p is not None:
             logger.info("advisor: gate p=%.2f below %.2f", p, float(s["threshold"]))
         return None
+    if mode == "nudge":
+        # No permit() here: the advisor tool checks the cap itself, so a nudge must not spend a slot.
+        logger.info("advisor: gate p=%.2f -> nudge", p)
+        return {"context": (f"[advisor] This request looks hard or high-stakes (p={p:.2f}). Call the "
+                            "`advisor` tool with your question and draft plan before answering or acting.")}
     denied = permit(session_id, s)
     if denied:
         logger.info("advisor: gate p=%.2f but %s", p, denied)
         return None
     logger.info("advisor: gate p=%.2f -> %s", p, mode)
-    if mode == "nudge":
-        return {"context": (f"[advisor] This request looks hard or high-stakes (p={p:.2f}). Call the "
-                            "`advisor` tool with your question and draft plan before answering or acting.")}
     try:
         r = consult(f"The user just said:\n{text}\n\nHow should I handle this?", messages, purpose="auto")
     except Exception as exc:
