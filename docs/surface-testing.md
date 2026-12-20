@@ -57,9 +57,9 @@ with `auto`: the advice arrives in the turn and `/advisor status` counts the cal
   with `max_per_hour: 1` exhausted. They must not differ.
 - [ ] **Prompt cache reuse.** Read `usage` from a `post_api_request` hook (or the provider's or local
   server's logs) for the executor request after an advisor call: its cached-token count should cover
-  the whole earlier prefix. Then measure the turn after an `auto` or `nudge` injection, which is
-  expected to miss from the injected user message onward (see `docs/hermes-notes.md`), and record
-  how large that miss is.
+  the whole earlier prefix. Check the turn after an `auto` or `nudge` injection the same way: Hermes
+  replays the injected bytes from its `api_content` sidecar (see `docs/hermes-notes.md`), so it
+  should hit the cache too.
 - [ ] **Remote gateway.** From a second machine attached to the gateway, the tool and `/advisor` both
   work, and nothing is installed on that machine.
 - [ ] **Local model swapper.** If the executor, advisor and gate model share one box behind a model

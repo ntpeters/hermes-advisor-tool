@@ -141,7 +141,7 @@ What is sent, and where:
 
 What is stored: each session's history snapshot, this turn's tool calls, the advisor's replies and the call counters, in memory only, for the 64 most recent sessions, and dropped when a session ends. Nothing is written to disk unless `debug: true`, which keeps the latest 50 briefs and raw replies under `<hermes home>/plugin-data/hermes-advisor-tool/debug/`.
 
-**Prompt cache.** An advisor call does not touch the executor's cached prefix. A `nudge` or `auto` injection is per-turn context that Hermes does not store, so the turn after it re-sends that user message without it, and the cache misses from that message onward. The tool path has no such cost.
+**Prompt cache.** Neither path costs the executor its cached prefix. An advisor call arrives as a tool result. A `nudge` or `auto` injection is added to the current user message, and Hermes stores the exact bytes it sent beside the clean transcript (the `api_content` sidecar) and replays them on every later turn, so the next request's prefix matches what was cached. One exception: Hermes' Codex app-server runtime never sends `pre_llm_call` context, so `nudge` and `auto` have no effect there.
 
 ## Settings
 

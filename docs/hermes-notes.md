@@ -32,14 +32,29 @@ The hook is time-bounded: `pre_llm_call` is in `_HOOK_TIMEOUT_BOUNDED_HOOKS`
 (default 30 s, maximum 600 s) is abandoned and the turn continues without its context. The worker
 thread is not killed. The `auto` gate path therefore clamps its consult timeout below that limit.
 
-### Returned context is ephemeral
+### Returned context is replayed, so it costs no cache miss
 
-A `{"context": ...}` return is appended to the current user message for this turn's requests only. It is
-not written to the history or the session database (docs: "How injection works"). The next turn replays
-the user message without it, so its request diverges from the cached prefix at that user message.
-**Each `nudge` or `auto` injection therefore costs a partial cache miss on the following turn**, from
-that message onward. This was read from the code, not measured. Per-hook context over 10,000 characters
-is spilled to a file (`agent/hook_output_spill.py`).
+A `{"context": ...}` return is appended to the current user message. The developer guide calls this
+ephemeral and says nothing is persisted, but that is out of date: `agent/turn_context.py`
+`_stamp_api_content_sidecar` stores the exact bytes sent, injection included, in an `api_content`
+sidecar (the `messages.api_content` column) and leaves the clean text in `content`. When history is
+replayed, `api_content` is substituted for `content`, so turn N+1 sends turn N's user message
+byte for byte. Hermes' own `tests/agent/test_api_content_sidecar.py`
+`test_next_turn_replays_previous_turn_bytes` checks this end to end against a mock provider, with the
+history reloaded from the store. **So a `nudge` or `auto` injection does not break the next turn's
+prompt cache.** Multimodal (list) user messages get the context as a durable text part instead, with
+the same effect.
+
+Exceptions, all on Hermes' side:
+
+- The Codex app-server runtime (`api_mode: codex_app_server`) bypasses the request build: the
+  injection is never sent, so `nudge` and `auto` have no effect there.
+- Hermes' redaction of an expired dangerous-command confirmation drops that message's sidecar.
+- Compaction rewrites the history, which rebuilds the cache anyway.
+
+The conversation history Hermes passes to plugins keeps the clean `content` (and the sidecar key),
+which is what the brief uses. Per-hook context over 10,000 characters is spilled to a file
+(`agent/hook_output_spill.py`); the advisor's advice is far shorter.
 
 ### `post_tool_call` carries `session_id`
 
@@ -181,5 +196,5 @@ only takes effect on those routes. This is Hermes policy; the README says so.
 - Whether the advisor tool's result is stored verbatim. Results go through `transform_tool_result` and
   the normal tool-result size limits. The advisor's results are short and deterministic in shape, so
   this was not traced further.
-- Prompt-cache reuse after an advisor call, and the size of the cache miss after a gate injection. Both
-  need a live provider and its usage fields.
+- Prompt-cache reuse after an advisor call and after a gate injection, measured on a live provider's
+  usage fields. Hermes' own tests cover the replay; this plugin's run has not measured it.
