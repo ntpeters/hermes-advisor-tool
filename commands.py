@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 from urllib.parse import urlsplit
 
-from . import advisor, config, history, limits
+from . import advisor, config, history, limits, llm
 
 USAGE = (
     "Usage:\n"
@@ -41,6 +41,18 @@ def _gate_line(g: config.GateSettings) -> str:
     return line
 
 
+def _grant_lines(s: config.Settings) -> list[str]:
+    lines = []
+    for cap, setting in ((llm.PROVIDER_GRANT, s.provider), (llm.MODEL_GRANT, s.model)):
+        if setting:
+            granted = llm.has_capability(cap)
+            state = "granted" if granted else ("NOT granted" if granted is False else "unknown on this Hermes")
+            lines.append(f"  capability {cap}: {state}")
+    if not llm.has_task(config.ADVISOR_TASK):
+        lines.append(f"  auxiliary.{config.ADVISOR_TASK} slot not registered: plugin settings or the main route apply")
+    return lines
+
+
 def status(session_id: str = "", sender: str = "") -> str:
     s = config.load()
     model = s.effective_model or "(not configured)"
@@ -52,6 +64,7 @@ def status(session_id: str = "", sender: str = "") -> str:
         f"Advisor: {model} ({route}); {'ready' if not reason else reason}",
         f"  reasoning effort {effort}, max tokens {s.max_tokens}, timeout {s.timeout_s:g} s, "
         f"brief budget {s.context_budget_tokens} tokens, up to {s.max_suggestions} suggestions",
+        *_grant_lines(s),
         f"Limits: {per(s.max_per_turn, 'turn')}, {per(s.max_per_hour, 'hour')} per sender "
         f"({limits.used_this_hour(sender)} used this hour), {per(s.max_per_session, 'session')}",
         f"  allowed users: {len(s.allowed_users) or 'anyone'}; gate platforms: {', '.join(s.platforms) or 'all'}",
@@ -69,11 +82,18 @@ def handle_slash(raw_args: str, session_id: str = "", platform: str = "", source
         return USAGE
     if question in ("status", "config"):
         return status(session_id, sender)
-    denied = limits.permit(session_id or history.last_session(), config.load())
+    s = config.load()
+    sid = session_id or history.last_session()
+    try:
+        advisor.check_ready(s, history.model(sid))
+    except advisor.NotConfiguredError as exc:
+        return f"advisor not available: {exc}"
+    denied = limits.permit(sid, s)
     if denied:
         return f"advisor: {denied}"
     try:
-        r = advisor.consult(question, history.recall(session_id or None), purpose="slash")
+        r = advisor.consult(question, history.recall(session_id or None), purpose="slash",
+                            session_model=history.model(sid))
     except Exception as exc:  # noqa: BLE001 - shown to the user instead of a traceback
         return f"advisor unavailable: {exc}"
     return f"🧭 Advisor ({r['advisor_model']}, {r['latency_ms']} ms)\n\n{r['advice']}"

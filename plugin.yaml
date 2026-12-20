@@ -8,6 +8,12 @@ author: superlowburn
 license: MIT
 homepage: https://github.com/superlowburn/hermes-advisor
 tags: [advisor, routing, cost]
+requires_hermes: ">=1.0.7"
+# Only needed when the plugin's own model/provider settings are used; an advisor configured
+# in auxiliary.advisor needs neither.
+capabilities:
+  - llm.provider_override
+  - llm.model_override
 provides_tools:
   - advisor
 provides_hooks:

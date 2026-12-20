@@ -37,6 +37,29 @@ def module(name: str) -> types.ModuleType:
     return sys.modules[f"{PKG_NAME}.{name}"]
 
 
+class FakeResult:
+    def __init__(self, text: str, model: str, provider: str = "fake") -> None:
+        self.text, self.model, self.provider = text, model, provider
+
+
+class FakeLlm:
+    """ctx.llm: records each call and answers from a queue (or a callable)."""
+
+    def __init__(self) -> None:
+        self.calls: list[dict[str, Any]] = []
+        self.replies: list[Any] = []
+        self.model = "big-model"
+
+    def complete(self, messages: list[dict[str, Any]], **kwargs: Any) -> FakeResult:
+        self.calls.append({"messages": messages, **kwargs})
+        reply = self.replies.pop(0) if self.replies else "No suggestions."
+        if isinstance(reply, BaseException):
+            raise reply
+        if callable(reply):
+            reply = reply(messages, **kwargs)
+        return FakeResult(reply, kwargs.get("model") or self.model)
+
+
 class FakeCtx:
     """The parts of Hermes' PluginContext the plugin uses, recording each registration."""
 
@@ -44,6 +67,19 @@ class FakeCtx:
         self.tools: dict[str, dict[str, Any]] = {}
         self.hooks: dict[str, list[Callable[..., Any]]] = {}
         self.commands: dict[str, dict[str, Any]] = {}
+        self.aux_tasks: dict[str, dict[str, Any]] = {}
+        self.granted: set[str] = set()
+        self.llm = FakeLlm()
+
+    def register_auxiliary_task(self, key: str, **kwargs: Any) -> None:
+        self.aux_tasks[key] = kwargs
+
+    def has_capability(self, capability: str) -> bool:
+        return capability in self.granted
+
+    def redact_text(self, text: str, *, force: bool = False) -> str:
+        assert force, "text leaving the machine must be force-redacted"
+        return text.replace("sk-live-SECRET", "«redacted:sk-…»")
 
     def register_tool(self, name: str, toolset: str, schema: dict[str, Any], handler: Callable[..., Any],
                       **kwargs: Any) -> None:
@@ -56,6 +92,38 @@ class FakeCtx:
         self.commands[name] = {"handler": handler, **kwargs}
 
 
+class MinimalCtx:
+    """Only the three registrars: an older or stripped-down host."""
+
+    def __init__(self) -> None:
+        self.registered: list[str] = []
+
+    def register_tool(self, name: str, *args: Any, **kwargs: Any) -> None:
+        self.registered.append(f"tool:{name}")
+
+    def register_hook(self, name: str, *args: Any, **kwargs: Any) -> None:
+        self.registered.append(f"hook:{name}")
+
+    def register_command(self, name: str, *args: Any, **kwargs: Any) -> None:
+        self.registered.append(f"command:{name}")
+
+
 @pytest.fixture
 def ctx() -> FakeCtx:
     return FakeCtx()
+
+
+@pytest.fixture
+def bound(ctx: FakeCtx) -> Any:
+    """A FakeCtx the plugin is registered on, with an advisor model configured."""
+    import dataclasses
+
+    config, llm = module("config"), module("llm")
+    original_load = config.load
+    PKG.register(ctx)
+    ctx.granted.add(llm.MODEL_GRANT)  # the configured model is an override
+    settings = dataclasses.replace(config.DEFAULTS, model="big-model")
+    config.load = lambda: settings
+    yield ctx
+    config.load = original_load
+    llm.bind(None)

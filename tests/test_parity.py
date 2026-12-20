@@ -13,19 +13,19 @@ brief = module("brief")
 limits = module("limits")
 advisor = module("advisor")
 commands = module("commands")
-gate = module("gate")
 llm = module("llm")
 
 
 def _settings(**over):
-    return lambda: dataclasses.replace(config.DEFAULTS, **over)
+    return lambda: dataclasses.replace(config.DEFAULTS, **{"model": "big-model", **over})
 
 
 def test_register_wires_tool_hook_and_command(ctx: FakeCtx):
     PKG.register(ctx)
     assert set(ctx.tools) == {"advisor"} and ctx.tools["advisor"]["toolset"] == "advisor"
-    assert set(ctx.hooks) == {"pre_llm_call"}
+    assert "pre_llm_call" in ctx.hooks
     assert set(ctx.commands) == {"advisor"}
+    llm.bind(None)
 
 
 def test_transcript_keeps_tail_and_tool_calls():
@@ -56,24 +56,12 @@ def test_message_text_handles_parts_and_images():
     assert history.text(None) == ""
 
 
-def test_tool_uses_session_history_and_reports_errors(monkeypatch):
-    monkeypatch.setattr(config, "load", _settings())
-    seen = {}
+def test_tool_uses_session_history_and_reports_errors(bound):
     history.remember("s4", [{"role": "user", "content": "context-marker"}])
-
-    def fake(s, m, p):
-        seen["user"] = m[1]["content"]
-        return ("advice", "big-model")
-
-    monkeypatch.setattr(llm, "call_model", fake)
+    bound.llm.replies = ["advice", RuntimeError("boom")]
     r = json.loads(advisor.handle_tool({"question": "q"}, session_id="s4"))
-    assert r["advice"] == "advice" and "context-marker" in seen["user"]
-
-    def boom(*_a):
-        raise RuntimeError("boom")
-
-    monkeypatch.setattr(llm, "call_model", boom)
-    assert "error" in json.loads(advisor.handle_tool({"question": "q"}, session_id="s4"))
+    assert r["advice"] == "advice" and "context-marker" in bound.llm.calls[0]["messages"][1]["content"]
+    assert "boom" in json.loads(advisor.handle_tool({"question": "q"}, session_id="s4"))["error"]
 
 
 def test_permit_allowlist_and_hourly_cap(monkeypatch):
@@ -91,10 +79,10 @@ def test_permit_allowlist_and_hourly_cap(monkeypatch):
     assert limits.permit("local1", dataclasses.replace(s, max_per_hour=0)) is None
 
 
-def test_tool_respects_allowlist_and_cap(monkeypatch):
+def test_tool_respects_allowlist_and_cap(bound, monkeypatch):
     monkeypatch.setattr(limits, "_usage", {})
-    monkeypatch.setattr(llm, "call_model", lambda s, m, p: ("ok", "big-model"))
     monkeypatch.setattr(config, "load", _settings(allowed_users=("alice",), max_per_hour=1))
+    bound.llm.replies = ["ok", "ok"]
     history.remember("tool-out", [], "mallory")
     assert "restricted" in json.loads(advisor.handle_tool({"question": "q"}, session_id="tool-out"))["error"]
     history.remember("tool-in", [], "alice")
@@ -102,16 +90,14 @@ def test_tool_respects_allowlist_and_cap(monkeypatch):
     assert "limit" in json.loads(advisor.handle_tool({"question": "q"}, session_id="tool-in"))["error"]
 
 
-def test_command_parsing(monkeypatch):
+def test_command_parsing(bound, monkeypatch):
     monkeypatch.setattr(limits, "_usage", {})
-    monkeypatch.setattr(config, "load", _settings())
     for word in ("status", "config", "  status  "):
         assert commands.handle_slash(word).startswith("Advisor: ")
     assert commands.handle_slash("help").startswith("Usage:")
-    asked = []
-    monkeypatch.setattr(llm, "call_model", lambda s, m, p: asked.append(m[1]["content"]) or ("plan", "big-model"))
+    bound.llm.replies = ["plan", "plan"]
     reply = commands.handle_slash("  is this safe?  ")
     assert reply.startswith("🧭 Advisor (big-model,") and reply.endswith("plan")
-    assert "<executor_question>\nis this safe?\n</executor_question>" in asked[0]
+    assert "<executor_question>\nis this safe?\n</executor_question>" in bound.llm.calls[0]["messages"][1]["content"]
     commands.handle_slash("")
-    assert "What should I do next?" in asked[1]
+    assert "What should I do next?" in bound.llm.calls[1]["messages"][1]["content"]

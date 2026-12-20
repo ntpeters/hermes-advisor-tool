@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from . import brief, config, history, limits, llm
 
@@ -23,26 +23,54 @@ ADVISOR_SYSTEM = (
 )
 
 
-def consult(question: str, messages: List[Any], *, purpose: str) -> Dict[str, Any]:
+class NotConfiguredError(RuntimeError):
+    """The settings don't allow a consult; the message says what to change."""
+
+
+def check_ready(s: config.Settings, session_model: str = "") -> None:
+    reason = config.not_configured_reason(s, session_model)
+    if reason:
+        raise NotConfiguredError(reason)
+    missing = llm.missing_grants(s.provider, s.model)
+    if missing:
+        msg = (f"the advisor's provider/model settings need the {', '.join(missing)} capability; "
+               f"grant it (see `hermes plugins capabilities {config.PLUGIN_ID}`) or configure "
+               f"auxiliary.{config.ADVISOR_TASK} instead")
+        raise NotConfiguredError(msg)
+
+
+def consult(question: str, messages: list[Any], *, purpose: str, session_model: str = "") -> dict[str, Any]:
     s = config.load()
+    check_ready(s, session_model)
     transcript = brief.render_transcript(messages, s.context_budget_tokens * 4)
     user = (f"<transcript>\n{transcript or '(empty)'}\n</transcript>\n\n"
             f"<executor_question>\n{question.strip() or 'What should I do next?'}\n</executor_question>")
     t0 = time.monotonic()
-    text, model = llm.call_model(s, [{"role": "system", "content": ADVISOR_SYSTEM},
-                                     {"role": "user", "content": user}], purpose)
+    reply = llm.complete([{"role": "system", "content": ADVISOR_SYSTEM}, {"role": "user", "content": user}],
+                         task=config.ADVISOR_TASK, provider=s.provider, model=s.model, max_tokens=s.max_tokens,
+                         timeout=s.timeout_s, reasoning_effort=s.reasoning_effort, purpose=purpose)
     ms = int((time.monotonic() - t0) * 1000)
+    if not reply.text.strip():
+        msg = "advisor model returned no text"
+        raise llm.LlmError(msg)
+    model = reply.model or s.effective_model or "advisor"
     logger.info("advisor: %s answered in %dms (%s)", model, ms, purpose)
-    return {"advice": text.strip(), "advisor_model": model, "latency_ms": ms}
+    return {"advice": reply.text.strip(), "advisor_model": model, "latency_ms": ms}
 
 
-def handle_tool(args: Dict[str, Any], session_id: Optional[str] = None, **_: Any) -> str:
+def handle_tool(args: dict[str, Any], session_id: str | None = None, **_: Any) -> str:
     question = str((args or {}).get("question", ""))
-    denied = limits.permit(session_id, config.load())
+    s = config.load()
+    try:
+        check_ready(s, history.model(session_id))
+    except NotConfiguredError as exc:
+        return json.dumps({"error": f"advisor not available: {exc}. Continue on your own judgment."})
+    denied = limits.permit(session_id, s)
     if denied:
         return json.dumps({"error": f"{denied}. Continue on your own judgment."})
     try:
-        return json.dumps(consult(question, history.recall(session_id), purpose="tool"), ensure_ascii=False)
-    except Exception as exc:
+        result = consult(question, history.recall(session_id), purpose="tool", session_model=history.model(session_id))
+    except Exception as exc:  # noqa: BLE001 - the executor gets an error result, never a raise
         logger.warning("advisor: tool call failed: %s", exc)
         return json.dumps({"error": f"advisor unavailable: {exc}. Continue on your own judgment."})
+    return json.dumps(result, ensure_ascii=False)

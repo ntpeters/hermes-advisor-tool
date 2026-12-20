@@ -20,9 +20,9 @@ from __future__ import annotations
 import logging
 
 try:
-    from . import advisor, commands, gate
+    from . import advisor, commands, config, gate, llm
 except ImportError:  # imported bare (pytest collecting the repo root as a package)
-    advisor = commands = gate = None  # type: ignore[assignment]
+    advisor = commands = config = gate = llm = None  # type: ignore[assignment]
 
 logger = logging.getLogger(__name__)
 
@@ -48,8 +48,10 @@ TOOL_SCHEMA = {
 
 
 def register(ctx) -> None:
-    if advisor is None or commands is None or gate is None:
+    if advisor is None or commands is None or config is None or gate is None or llm is None:
         raise ImportError("advisor must be loaded as a package")
+    llm.bind(ctx)
+    llm.register_tasks(ctx, config.load())
     ctx.register_tool(
         name="advisor", toolset="advisor", schema=TOOL_SCHEMA,
         handler=advisor.handle_tool, description="Consult the advisor model", emoji="🧭",
