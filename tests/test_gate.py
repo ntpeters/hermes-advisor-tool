@@ -112,6 +112,7 @@ def test_request_shape(bound, endpoint, monkeypatch):
     body = req["body"]
     assert body["model"] == "small-gate" and body["max_tokens"] == 8 and body["temperature"] == 0
     assert "YES or NO only" in body["messages"][0]["content"]
+    assert "deep world knowledge" in body["messages"][0]["content"]
     assert body["messages"][1]["content"] == ("x" * 100 + "the end of the message")[-30:]
     assert req["timeout"] == 4 and req["key"] == ""
 
@@ -187,6 +188,7 @@ def test_auto_injects_advice(bound, endpoint, monkeypatch):
     assert out["context"].endswith("1. [P1] Ask the user: is there a backup? - dropping the table loses data")
     content = bound.llm.calls[0]["messages"][1]["content"]
     assert HARD in content and gate.AUTO_QUESTION in content
+    assert "deep world knowledge" in gate.AUTO_QUESTION and "knowledge-heavy" in gate.NUDGE
     assert history.snapshot("s").turn_calls == 1
 
 

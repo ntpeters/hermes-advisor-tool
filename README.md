@@ -76,7 +76,7 @@ plugins:
 
 Or, without `base_url`, set `gate.provider` and/or `gate.model` to go through Hermes (the `auxiliary.advisor_gate` slot; overriding the model needs the same grant as above).
 
-The gate asks the decision model one question: does this message need a senior second opinion before the assistant acts? It answers `YES` or `NO`. With `score_mode: logprob` the plugin compares P(yes) with `threshold` instead; that needs `base_url`, and falls back to the YES/NO answer when the endpoint returns no logprobs.
+The gate asks the decision model one question: does this message need a senior second opinion before the assistant acts? That covers hard reasoning, ambiguous requirements, architecture, debugging dead-ends, detailed answers that need deep world knowledge, and irreversible or high-stakes actions. It answers `YES` or `NO`. With `score_mode: logprob` the plugin compares P(yes) with `threshold` instead; that needs `base_url`, and falls back to the YES/NO answer when the endpoint returns no logprobs.
 
 - `nudge` adds one line telling the executor to call `advisor` first. It spends no rate-limit slot.
 - `auto` consults the advisor straight away and adds its advice to the turn, labelled as automatic advisor guidance, or nothing when the advice is `No suggestions.`.

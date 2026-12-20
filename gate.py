@@ -33,12 +33,13 @@ logger = logging.getLogger(__name__)
 
 GATE_SYSTEM = (
     "You decide whether a message to an AI assistant needs a senior second opinion before the assistant "
-    "acts: hard reasoning, ambiguous requirements, architecture, a debugging dead-end, or an irreversible "
-    "or high-stakes action. Answer YES or NO only."
+    "acts: hard reasoning, ambiguous requirements, architecture, a debugging dead-end, a detailed answer "
+    "that needs deep world knowledge, or an irreversible or high-stakes action. Answer YES or NO only."
 )
-NUDGE = ("[advisor] This message looks hard or high-stakes. Call the `advisor` tool with your question and "
-         "draft plan before answering or acting.")
-AUTO_QUESTION = "How should I handle the user's latest message? Advise before I act on it."
+NUDGE = ("[advisor] This message looks hard, high-stakes or knowledge-heavy. Call the `advisor` tool with your "
+         "question and your draft plan or answer before answering or acting.")
+AUTO_QUESTION = ("How should I handle the user's latest message? Advise before I act on it. If answering it "
+                 "needs deep world knowledge, name the facts and pitfalls my answer must get right.")
 AUTO_HEADER = ("[Advisor guidance for this message, escalated automatically by the decision gate; the user did "
                "not write this. From {model}.]")
 HOOK_MARGIN_S = 2.0       # left of plugins.hook_callback_timeout after the auto consult
