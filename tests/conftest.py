@@ -127,3 +127,9 @@ def bound(ctx: FakeCtx) -> Any:
     yield ctx
     config.load = original_load
     llm.bind(None)
+
+
+@pytest.fixture(autouse=True)
+def no_real_config(monkeypatch):
+    """No test reads the machine's Hermes config: settings come from the test."""
+    monkeypatch.setattr(module("config"), "config_source", dict)

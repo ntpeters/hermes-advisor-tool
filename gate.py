@@ -15,8 +15,11 @@ logger = logging.getLogger(__name__)
 
 
 def on_pre_llm_call(session_id: str = "", user_message: Any = None, conversation_history: Any = None,
-                    platform: str = "", sender_id: str = "", model: str = "", **_: Any) -> dict[str, str] | None:
-    history.remember(session_id, list(conversation_history or []), sender_id, model)
+                    platform: str = "", sender_id: str = "", model: str = "", turn_id: str = "",
+                    **_: Any) -> dict[str, str] | None:
+    messages = conversation_history if isinstance(conversation_history, list) else []
+    history.begin_turn(str(session_id or ""), messages, sender=str(sender_id or ""), platform=str(platform or ""),
+                       model=str(model or ""), turn_id=str(turn_id or ""))
     s = config.load()
     logger.debug("advisor: gate hook platform=%s mode=%s chars=%d", platform or "-", s.gate.mode,
                  len(history.text(user_message).strip()))

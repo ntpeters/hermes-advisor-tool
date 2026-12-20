@@ -39,14 +39,22 @@ def check_ready(s: config.Settings, session_model: str = "") -> None:
         raise NotConfiguredError(msg)
 
 
-def consult(question: str, messages: list[Any], *, purpose: str, session_model: str = "") -> dict[str, Any]:
-    s = config.load()
-    check_ready(s, session_model)
-    transcript = brief.render_transcript(messages, s.context_budget_tokens * 4)
-    user = (f"<transcript>\n{transcript or '(empty)'}\n</transcript>\n\n"
-            f"<executor_question>\n{question.strip() or 'What should I do next?'}\n</executor_question>")
+def make_brief(state: history.Session | None, question: str, *, stage: str = "", context: str = "",
+               s: config.Settings) -> brief.Brief:
+    env = brief.Env(cwd=llm.session_cwd(), platform=state.platform if state else "",
+                    executor_model=state.model if state else "")
+    return brief.build(state, question=question, stage=stage, context=context,
+                       budget_tokens=s.context_budget_tokens, env=env, redact=llm.redact)
+
+
+def consult(session_id: str | None, question: str, *, stage: str = "", context: str = "", purpose: str,
+            s: config.Settings | None = None) -> dict[str, Any]:
+    s = s or config.load()
+    state = history.snapshot(session_id)
+    check_ready(s, state.model if state else "")
+    b = make_brief(state, question, stage=stage, context=context, s=s)
     t0 = time.monotonic()
-    reply = llm.complete([{"role": "system", "content": ADVISOR_SYSTEM}, {"role": "user", "content": user}],
+    reply = llm.complete([{"role": "system", "content": ADVISOR_SYSTEM}, {"role": "user", "content": b.text}],
                          task=config.ADVISOR_TASK, provider=s.provider, model=s.model, max_tokens=s.max_tokens,
                          timeout=s.timeout_s, reasoning_effort=s.reasoning_effort, purpose=purpose)
     ms = int((time.monotonic() - t0) * 1000)
@@ -54,12 +62,15 @@ def consult(question: str, messages: list[Any], *, purpose: str, session_model: 
         msg = "advisor model returned no text"
         raise llm.LlmError(msg)
     model = reply.model or s.effective_model or "advisor"
-    logger.info("advisor: %s answered in %dms (%s)", model, ms, purpose)
-    return {"advice": reply.text.strip(), "advisor_model": model, "latency_ms": ms}
+    logger.info("advisor: %s answered in %dms (%s, brief %d tokens)", model, ms, purpose, b.tokens)
+    return {"advice": reply.text.strip(), "advisor_model": model, "latency_ms": ms, "brief_tokens": b.tokens}
 
 
 def handle_tool(args: dict[str, Any], session_id: str | None = None, **_: Any) -> str:
-    question = str((args or {}).get("question", ""))
+    args = args if isinstance(args, dict) else {}
+    question = str(args.get("question") or "")
+    stage = str(args.get("stage") or "").strip().lower()
+    context = str(args.get("context") or "")[: brief.CONTEXT_LIMIT]
     s = config.load()
     try:
         check_ready(s, history.model(session_id))
@@ -69,7 +80,7 @@ def handle_tool(args: dict[str, Any], session_id: str | None = None, **_: Any) -
     if denied:
         return json.dumps({"error": f"{denied}. Continue on your own judgment."})
     try:
-        result = consult(question, history.recall(session_id), purpose="tool", session_model=history.model(session_id))
+        result = consult(session_id, question, stage=stage, context=context, purpose="tool", s=s)
     except Exception as exc:  # noqa: BLE001 - the executor gets an error result, never a raise
         logger.warning("advisor: tool call failed: %s", exc)
         return json.dumps({"error": f"advisor unavailable: {exc}. Continue on your own judgment."})

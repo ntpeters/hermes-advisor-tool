@@ -9,7 +9,6 @@ from conftest import PKG, FakeCtx, module
 
 config = module("config")
 history = module("history")
-brief = module("brief")
 limits = module("limits")
 advisor = module("advisor")
 commands = module("commands")
@@ -28,22 +27,11 @@ def test_register_wires_tool_hook_and_command(ctx: FakeCtx):
     llm.bind(None)
 
 
-def test_transcript_keeps_tail_and_tool_calls():
-    msgs = [{"role": "system", "content": "SYS"},
-            {"role": "user", "content": "hello"},
-            {"role": "assistant", "content": "",
-             "tool_calls": [{"function": {"name": "terminal", "arguments": "{\"command\":\"ls\"}"}}]},
-            {"role": "tool", "content": "x" * 5000}]
-    t = brief.render_transcript(msgs, 100000)
-    assert "SYS" not in t and "terminal(" in t and "[truncated]" in t
-    assert len(brief.render_transcript(msgs, 300)) < 400
-
-
 def test_history_store_lru_and_isolation(monkeypatch):
-    monkeypatch.setattr(history, "_history", type(history._history)())
-    for i in range(history._MAX_SESSIONS + 3):
+    monkeypatch.setattr(history, "_sessions", type(history._sessions)())
+    for i in range(history.MAX_SESSIONS + 3):
         history.remember(f"lru{i}", [{"role": "user", "content": str(i)}])
-    assert "lru0" not in history._history and len(history._history) == history._MAX_SESSIONS
+    assert "lru0" not in history._sessions and len(history._sessions) == history.MAX_SESSIONS
     assert history.recall("lru5") == [{"role": "user", "content": "5"}]
     # An unknown session sees nothing, never the last-active session's transcript.
     assert history.recall("unknown") == [] and history.recall(None) == []
@@ -98,7 +86,7 @@ def test_command_parsing(bound, monkeypatch):
     bound.llm.replies = ["plan", "plan"]
     reply = commands.handle_slash("  is this safe?  ")
     assert reply.startswith("🧭 Advisor (big-model,") and reply.endswith("plan")
-    assert "<executor_question>\nis this safe?\n</executor_question>" in bound.llm.calls[0]["messages"][1]["content"]
+    assert "Question: is this safe?" in bound.llm.calls[0]["messages"][1]["content"]
     commands.handle_slash("")
     assert "What should I do next?" in bound.llm.calls[1]["messages"][1]["content"]
 

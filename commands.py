@@ -9,8 +9,9 @@ from . import advisor, config, history, limits, llm
 
 USAGE = (
     "Usage:\n"
-    "  /advisor <question>   ask the advisor about this conversation\n"
-    "  /advisor status       show the configuration and usage"
+    "  /advisor <question>          ask the advisor about this conversation\n"
+    "  /advisor status              show the configuration and usage\n"
+    "  /advisor brief [question]    show the brief the advisor would read, without calling it"
 )
 
 
@@ -82,18 +83,28 @@ def handle_slash(raw_args: str, session_id: str = "", platform: str = "", source
         return USAGE
     if question in ("status", "config"):
         return status(session_id, sender)
+    if question == "brief" or question.startswith("brief "):
+        return show_brief(session_id, question[len("brief"):].strip())
     s = config.load()
-    sid = session_id
     try:
-        advisor.check_ready(s, history.model(sid))
+        advisor.check_ready(s, history.model(session_id))
     except advisor.NotConfiguredError as exc:
         return f"advisor not available: {exc}"
-    denied = limits.permit(sid, s)
+    denied = limits.permit(session_id, s)
     if denied:
         return f"advisor: {denied}"
     try:
-        r = advisor.consult(question, history.recall(sid), purpose="slash",
-                            session_model=history.model(sid))
+        r = advisor.consult(session_id, question, purpose="slash", s=s)
     except Exception as exc:  # noqa: BLE001 - shown to the user instead of a traceback
         return f"advisor unavailable: {exc}"
     return f"🧭 Advisor ({r['advisor_model']}, {r['latency_ms']} ms)\n\n{r['advice']}"
+
+
+def show_brief(session_id: str, question: str) -> str:
+    s = config.load()
+    state = history.snapshot(session_id)
+    b = advisor.make_brief(state, question, s=s)
+    kind = "compacted" if b.compacted else "whole conversation"
+    known = "" if state else " No conversation is recorded for this session yet."
+    return (f"Brief: {b.tokens} of {b.budget} tokens, {kind}. Nothing was sent to the advisor.{known}\n\n"
+            f"{b.text}")
