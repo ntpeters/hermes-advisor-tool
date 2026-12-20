@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from urllib.parse import urlsplit
 
 from . import advisor, config, history, limits, llm
@@ -98,14 +99,24 @@ def status(session_id: str = "", sender: str = "") -> str:
 def handle_slash(raw_args: str, *, session_id: str = "", source: object = None, **_: object) -> str:
     """/advisor. Hermes passes the calling session's id and, from the gateway, its source."""
     question = (raw_args or "").strip()
-    sender = str(getattr(source, "user_id", "") or "") or history.sender(session_id)
+    sender = source_user(source) or history.sender(session_id)
     if question in ("help", "-h", "--help"):
         return USAGE
     if question in ("status", "config"):
         return llm.redact(status(session_id, sender))
     if question == "brief" or question.startswith("brief "):
+        # The brief quotes tool output and the working directory: the same people as the advisor.
+        if not limits.user_allowed(sender, config.load()):
+            return "advisor: advisor is restricted to allowed users"
         return show_brief(session_id, question[len("brief"):].strip())
     return ask(session_id, question, sender)
+
+
+def source_user(source: object) -> str:
+    """The sender's id from the gateway's source: an object in process, possibly a mapping when
+    the plugin runs in Hermes' plugin host."""
+    value = source.get("user_id") if isinstance(source, Mapping) else getattr(source, "user_id", None)
+    return str(value or "")
 
 
 def ask(session_id: str, question: str, sender: str) -> str:

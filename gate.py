@@ -23,7 +23,6 @@ import math
 import re
 import threading
 import time
-import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from typing import Any
@@ -163,9 +162,8 @@ def decide(text: str, g: config.GateSettings, *, timeout: float | None = None) -
         if g.target == "endpoint":
             return _ask_endpoint(messages, g, timeout or g.timeout_s)
         return _ask_hermes(messages, g, timeout or g.timeout_s)
-    except (OSError, ValueError, KeyError, TypeError, AttributeError, IndexError, GateError, llm.LlmError,
-            urllib.error.URLError) as exc:
-        logger.debug("advisor: gate failed open: %s", exc)
+    except Exception as exc:  # noqa: BLE001 - fail open on anything: SDK timeouts are not OSError
+        logger.debug("advisor: gate failed open: %s: %s", type(exc).__name__, exc)
         return None
 
 
@@ -223,17 +221,21 @@ def _gate(session_id: str, text: str, platform: str, session_model: str, started
 
 
 def _auto(s: config.Settings, session_id: str, score: str, started: float) -> dict[str, str] | None:
-    denied = limits.permit(session_id, s, path="auto")
-    timeout = s.timeout_s
-    if s.hook_timeout_s:  # Hermes abandons a pre_llm_call callback that runs past this
-        timeout = min(timeout, s.hook_timeout_s - (time.monotonic() - started) - HOOK_MARGIN_S)
-    if denied or timeout < MIN_CONSULT_S:
-        logger.info("advisor: gate%s but %s", score,
-                    denied or "too little of plugins.hook_callback_timeout is left for auto")
+    # Hermes abandons a pre_llm_call callback that runs past plugins.hook_callback_timeout, then
+    # skips the callback, for every session, for a back-off window: the history capture too. So
+    # the whole auto consult, retry included, must end before that limit.
+    deadline = started + s.hook_timeout_s - HOOK_MARGIN_S if s.hook_timeout_s else None
+    left = s.timeout_s if deadline is None else min(s.timeout_s, deadline - time.monotonic())
+    if left < MIN_CONSULT_S:
+        logger.info("advisor: gate%s but too little of plugins.hook_callback_timeout is left for auto", score)
         return None
-    logger.info("advisor: gate%s -> auto (timeout %.0f s)", score, timeout)
+    denied = limits.permit(session_id, s, path="auto")
+    if denied:
+        logger.info("advisor: gate%s but %s", score, denied)
+        return None
+    logger.info("advisor: gate%s -> auto (up to %.0f s)", score, left)
     try:
-        result = advisor.consult(session_id, AUTO_QUESTION, stage="plan", purpose="auto", s=s, timeout=timeout)
+        result = advisor.consult(session_id, AUTO_QUESTION, stage="plan", purpose="auto", s=s, deadline=deadline)
     except Exception as exc:  # noqa: BLE001 - fail open
         logger.warning("advisor: auto consult failed: %s", exc)
         return None

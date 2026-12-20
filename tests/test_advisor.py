@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import time
 
 import pytest
 
@@ -143,3 +144,39 @@ def test_debug_dumps_only_under_data_dir(bound, monkeypatch, tmp_path):
     monkeypatch.setattr(config, "load", lambda: dataclasses.replace(config.DEFAULTS, model="big-model"))
     advisor.handle_tool({"question": "q"}, session_id="s")
     assert len(list((tmp_path / "debug").iterdir())) == 1  # debug off: nothing written
+
+
+class _Clock:
+    """A fake time.monotonic that the fake LLM advances."""
+
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def monotonic(self) -> float:
+        return self.now
+
+
+def test_deadline_bounds_the_retry(bound, monkeypatch):
+    clock = _Clock()
+    monkeypatch.setattr(advisor, "time", clock)
+
+    def slow_empty(messages, **kwargs):
+        clock.now += 15  # the first attempt takes 15 s and returns nothing
+        return ""
+
+    bound.llm.replies = [slow_empty, "No suggestions."]
+    s = dataclasses.replace(config.DEFAULTS, model="big-model")
+    with pytest.raises(llm.LlmError, match="ran out of time"):
+        advisor.consult("s", "q", purpose="auto", s=s, deadline=clock.now + 17)
+    assert len(bound.llm.calls) == 1 and bound.llm.calls[0]["timeout"] == 17
+    # Without a deadline (tool, command), the retry still happens with the full timeout.
+    bound.llm.replies = [slow_empty, "No suggestions."]
+    assert advisor.consult("s", "q", purpose="tool", s=s)["advice"] == "No suggestions."
+    assert [c["timeout"] for c in bound.llm.calls[1:]] == [180, 180]
+
+
+def test_no_attempt_starts_too_close_to_the_deadline(bound):
+    s = dataclasses.replace(config.DEFAULTS, model="big-model")
+    with pytest.raises(llm.LlmError, match="ran out of time"):
+        advisor.consult("s", "q", purpose="auto", s=s, deadline=time.monotonic() + 1)
+    assert bound.llm.calls == []

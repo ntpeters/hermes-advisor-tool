@@ -105,3 +105,20 @@ def test_every_registered_hook_tolerates_an_empty_payload(ctx: FakeCtx):
             callback()  # nothing at all
             callback(session_id="s", unknown_future_field=object())
     module("llm").bind(None)
+
+
+def test_a_turn_without_pre_llm_call_starts_from_post_tool_call():
+    history.begin_turn("s", [_user("one")], turn_id="t1")
+    history.on_post_tool_call(session_id="s", turn_id="t1", tool_name="a", args={}, result="r")
+    assert history.try_spend("s", turn_cap=3, session_cap=0) is None
+    # Hermes skipped pre_llm_call for turn t2 (suppressed after a timeout, or never fired).
+    history.on_post_tool_call(session_id="s", turn_id="t2", tool_name="b", args={}, result="r")
+    state = history.snapshot("s")
+    assert [c.name for c in state.ledger] == ["b"] and state.turn == 2 and state.turn_calls == 0
+    # A session that never had a pre_llm_call keeps a ledger per turn too.
+    history.on_post_tool_call(session_id="fresh", turn_id="x1", tool_name="a", args={}, result="r")
+    history.on_post_tool_call(session_id="fresh", turn_id="x2", tool_name="b", args={}, result="r")
+    assert [c.name for c in history.snapshot("fresh").ledger] == ["b"]
+    # The advisor's own call is not in the ledger, but it still marks the new turn.
+    history.on_post_tool_call(session_id="s", turn_id="t3", tool_name="advisor", args={}, result="{}")
+    assert history.snapshot("s").ledger == [] and history.snapshot("s").turn_id == "t3"

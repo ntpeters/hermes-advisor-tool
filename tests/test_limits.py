@@ -112,3 +112,13 @@ def test_capped_tool_returns_continue_error(bound, monkeypatch):
     out = json.loads(advisor.handle_tool({"question": "q"}, session_id="s"))
     assert "per-turn" in out["error"] and out["error"].endswith("Continue on your own judgment.")
     assert len(bound.llm.calls) == 1
+
+
+@pytest.mark.parametrize("source", [{"user_id": "mallory", "chat_id": "c"}, type("S", (), {"user_id": "mallory"})()])
+def test_brief_and_ask_check_the_sender_as_object_or_mapping(bound, monkeypatch, source):
+    monkeypatch.setattr(config, "load", lambda: _s(allowed_users=("alice",)))
+    _turn("s", 1)
+    for line in ("brief", "brief why?", "what now?"):
+        assert "allowed users" in commands.handle_slash(line, session_id="s", source=source)
+    assert commands.handle_slash("brief", session_id="s").startswith("Brief:")  # local: the operator
+    assert bound.llm.calls == []

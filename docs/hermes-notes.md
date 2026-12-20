@@ -134,8 +134,10 @@ settings are therefore declared as one `gate` key of type `dict`, which Desktop 
 Each nested key is documented in the README. Types accepted: `str`, `int`, `float`, `bool`, `list`,
 `dict`, `secret`.
 
-Upstream read its settings from `plugins.entries.advisor.*` directly, not from `.settings`. The
-migration reads that location as a legacy fallback too.
+Upstream read its settings flat from `plugins.entries.advisor.*`, not from `.settings`. The
+migration reads upstream's flat keys only under the new plugin ID
+(`plugins.entries.hermes-advisor-tool.<key>`, then `.config.<key>`), never from
+`plugins.entries.advisor`, which is the marketplace `advisor` plugin's namespace.
 
 ## `plugins.isolation: host`
 

@@ -109,11 +109,20 @@ def end_turn(session_id: str, messages: list[Any]) -> None:
         s.turn_complete = True
 
 
-def record_tool(session_id: str, call: ToolCall) -> None:
-    if not session_id or call.name == ADVISOR_TOOL:
+def record_tool(session_id: str, call: ToolCall, turn_id: str = "") -> None:
+    if not session_id:
         return
     with _lock:
         s = _session(session_id)
+        if turn_id and turn_id != s.turn_id:
+            # A new turn without a pre_llm_call: Hermes skipped or suppressed it, or never fires
+            # it for this session. Start the turn here so the ledger and its count stay current.
+            if s.turn_id:
+                s.turn += 1
+            s.turn_id = turn_id
+            s.ledger, s.ledger_dropped, s.turn_complete, s.turn_calls = [], 0, False, 0
+        if call.name == ADVISOR_TOOL:
+            return
         s.ledger.append(call)
         if len(s.ledger) > MAX_LEDGER:
             del s.ledger[0]
@@ -233,7 +242,7 @@ def on_post_tool_call(**kw: object) -> None:
         name=str(kw.get("tool_name") or "?"), args=kw.get("args"),
         result=clip_middle(result_text, RESULT_KEEP), ok=status != "error",
         error=str(kw.get("error_message") or "") if status == "error" else "", duration_ms=duration,
-    ))
+    ), turn_id=str(kw.get("turn_id") or ""))
 
 
 def on_post_llm_call(**kw: object) -> None:

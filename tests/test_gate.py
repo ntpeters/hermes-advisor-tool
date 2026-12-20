@@ -322,3 +322,16 @@ def test_key_not_forwarded_on_redirect(bound, monkeypatch):
         source.close()
         target.close()
     assert seen == [None]  # the redirect was followed, and the other host never saw the key
+
+
+def test_hermes_route_fails_open_quietly_on_sdk_errors(bound, monkeypatch, caplog):
+    class APITimeoutError(Exception):  # what an SDK raises: not an OSError
+        pass
+
+    s = dataclasses.replace(_settings("nudge", base_url="", model="tiny"))
+    monkeypatch.setattr(config, "load", lambda: s)
+    bound.llm.replies = [APITimeoutError("Request timed out.")]
+    with caplog.at_level("DEBUG"):
+        assert _hook() is None
+    assert not [r for r in caplog.records if r.levelname in ("WARNING", "ERROR")]
+    assert any("failed open: APITimeoutError" in r.getMessage() for r in caplog.records)

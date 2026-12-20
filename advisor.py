@@ -153,12 +153,23 @@ def make_brief(state: history.Session | None, question: str, *, stage: str = "",
                        budget_tokens=s.context_budget_tokens, env=env, redact=llm.redact)
 
 
-def _ask(s: config.Settings, messages: list[dict[str, Any]], *, purpose: str, timeout: float) -> llm.Reply:
-    """The call, retried once when the reply is empty. A timeout or other error is not retried."""
+MIN_ATTEMPT_S = 3.0  # an attempt with less time than this before the deadline is not started
+
+
+def _ask(s: config.Settings, messages: list[dict[str, Any]], *, purpose: str, timeout: float,
+         deadline: float | None = None) -> llm.Reply:
+    """The call, retried once when the reply is empty. A timeout or other error is not retried.
+    With a ``deadline`` (time.monotonic()), no attempt runs past it, and none starts too close to it."""
     reply = llm.Reply("", "")
     for attempt in (1, 2):
+        attempt_timeout = timeout
+        if deadline is not None:
+            attempt_timeout = min(timeout, deadline - time.monotonic())
+            if attempt_timeout < MIN_ATTEMPT_S:
+                msg = "advisor ran out of time (plugins.hook_callback_timeout) before it could answer"
+                raise llm.LlmError(msg)
         reply = llm.complete(messages, task=config.ADVISOR_TASK, provider=s.provider, model=s.model,
-                             max_tokens=s.max_tokens, timeout=timeout, reasoning_effort=s.reasoning_effort,
+                             max_tokens=s.max_tokens, timeout=attempt_timeout, reasoning_effort=s.reasoning_effort,
                              purpose=purpose)
         if strip_reasoning(reply.text):
             return reply
@@ -169,8 +180,10 @@ def _ask(s: config.Settings, messages: list[dict[str, Any]], *, purpose: str, ti
 
 
 def consult(session_id: str | None, question: str, *, stage: str = "", context: str = "",  # noqa: PLR0913
-            purpose: str, s: config.Settings | None = None, timeout: float | None = None) -> dict[str, Any]:
-    """Build the brief, ask the advisor, normalise and remember the reply. Raises on failure."""
+            purpose: str, s: config.Settings | None = None, deadline: float | None = None) -> dict[str, Any]:
+    """Build the brief, ask the advisor, normalise and remember the reply. Raises on failure.
+    ``deadline`` (time.monotonic()) bounds the whole call, retry included: the gate's auto
+    path must finish inside Hermes' hook timeout."""
     s = s or config.load()
     state = history.snapshot(session_id)
     check_ready(s, state.model if state else "")
@@ -179,7 +192,7 @@ def consult(session_id: str | None, question: str, *, stage: str = "", context: 
     t0 = time.monotonic()
     try:
         reply = _ask(s, [{"role": "system", "content": system}, {"role": "user", "content": b.text}],
-                     purpose=purpose, timeout=timeout or s.timeout_s)
+                     purpose=purpose, timeout=s.timeout_s, deadline=deadline)
     except Exception:
         with _stats_lock:
             STATS.calls += 1
