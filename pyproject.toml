@@ -1,0 +1,45 @@
+# Settings for the Python checkers (ruff, mypy, coverage). This file configures
+# the checkers only: the plugin is installed as a directory, not as a package.
+
+[tool.ruff]
+# The plugin runs inside Hermes' own interpreter, not Fedora's, and Hermes
+# supports Python 3.11 to 3.14 (its requires-python). So the oldest is 3.11.
+target-version = "py311"
+line-length = 120
+src = [".", "tests"]
+
+[tool.ruff.lint]
+# Every rule, less the ones that only make noise here. `select` is required:
+# without it ruff runs its default set, not ALL, and `ignore` hides the fact.
+select = ["ALL"]
+ignore = [
+    # Docstrings are prose, saying what a thing is for, not a numpydoc or
+    # Google format for generated documentation.
+    "D",
+    # No per-file copyright notices: LICENSE covers the tree.
+    "CPY001",
+    # Conflicts with the formatter's own trailing commas.
+    "COM812",
+    # Add the rest only after reading the sites, each with its reason here.
+]
+
+[tool.ruff.lint.per-file-ignores]
+# The tests: pytest's style, fixtures, and checks that reach into the code
+# they test.
+"tests/*" = ["ANN", "PT", "S101", "SLF001", "INP001", "ARG", "N802", "PLR6301"]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+warn_unreachable = true
+# The plugin directory is the package; tests load it under this name.
+explicit_package_bases = true
+
+[tool.coverage.run]
+source = ["."]
+omit = ["tests/*"]
+branch = true
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true

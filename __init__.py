@@ -18,9 +18,9 @@ from __future__ import annotations
 import logging
 
 try:
-    from . import core
+    from . import advisor, commands, gate
 except ImportError:  # imported bare (pytest collecting the repo root as a package)
-    core = None
+    advisor = commands = gate = None  # type: ignore[assignment]
 
 logger = logging.getLogger(__name__)
 
@@ -46,16 +46,15 @@ TOOL_SCHEMA = {
 
 
 def register(ctx) -> None:
-    if core is None:
+    if advisor is None or commands is None or gate is None:
         raise ImportError("advisor must be loaded as a package")
-    core.bind(ctx)
     ctx.register_tool(
         name="advisor", toolset="advisor", schema=TOOL_SCHEMA,
-        handler=core.handle_tool, description="Consult the advisor model", emoji="🧭",
+        handler=advisor.handle_tool, description="Consult the advisor model", emoji="🧭",
     )
-    ctx.register_hook("pre_llm_call", core.on_pre_llm_call)
+    ctx.register_hook("pre_llm_call", gate.on_pre_llm_call)
     ctx.register_command(
-        "advisor", handler=core.handle_slash,
+        "advisor", handler=commands.handle_slash,
         description="Ask the advisor model about the current conversation", args_hint="<question>",
     )
     logger.info("advisor: registered tool, /advisor, pre_llm_call gate")
