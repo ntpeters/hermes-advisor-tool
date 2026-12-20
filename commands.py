@@ -26,20 +26,31 @@ def endpoint_label(url: str) -> str:
     return f"{parts.scheme}://{host}{port}" if parts.scheme and host else "(invalid URL)"
 
 
-def _gate_line(g: config.GateSettings) -> str:
+def _gate_lines(s: config.Settings) -> list[str]:
+    g = s.gate
     if g.mode == "off":
-        return "Gate: off"
+        return ["Gate: off"]
     if g.target == "endpoint":
         target = f"endpoint {endpoint_label(g.base_url)}, model {g.model or '(server default)'}"
     elif g.target == "hermes":
-        target = f"Hermes {g.provider or 'main provider'}/{g.model or 'main model'}"
+        target = f"Hermes {g.provider or 'main provider'}/{g.model or 'main model'} (auxiliary.{config.GATE_TASK})"
     else:
-        return f"Gate: {g.mode}, but not configured (set gate.base_url, or gate.provider / gate.model); inactive"
+        return [f"Gate: {g.mode}, but not configured (set gate.base_url, or gate.provider / gate.model); inactive"]
     scoring = f"logprob, threshold {g.threshold:g}" if g.score_mode == "logprob" else "binary"
     line = f"Gate: {g.mode} via {target}; {scoring}; skips messages under {g.min_message_chars} chars"
     if g.api_key_env:
-        line += f"; key from ${g.api_key_env}"
-    return line
+        line += f"; key from ${g.api_key_env} ({'set' if llm.secret(g.api_key_env) else 'NOT set'})"
+    lines = [line]
+    if g.target == "hermes":
+        if g.score_mode == "logprob":
+            lines.append("  logprob scoring needs gate.base_url; binary is used")
+        missing = llm.missing_grants(g.provider, g.model)
+        if missing:
+            lines.append(f"  gate provider/model need {', '.join(missing)}: NOT granted, so the gate fails open")
+    if g.mode == "auto" and s.hook_timeout_s and s.hook_timeout_s - 2 < s.timeout_s:
+        lines.append(f"  auto consults are cut to about {max(s.hook_timeout_s - 2, 0):g} s by "
+                     f"plugins.hook_callback_timeout ({s.hook_timeout_s:g} s); raise it for a slow advisor")
+    return lines
 
 
 def _grant_lines(s: config.Settings) -> list[str]:
@@ -69,7 +80,7 @@ def status(session_id: str = "", sender: str = "") -> str:
         f"Limits: {per(s.max_per_turn, 'turn')}, {per(s.max_per_hour, 'hour')} per sender "
         f"({limits.used_this_hour(sender)} used this hour), {per(s.max_per_session, 'session')}",
         f"  allowed users: {len(s.allowed_users) or 'anyone'}; gate platforms: {', '.join(s.platforms) or 'all'}",
-        _gate_line(s.gate),
+        *_gate_lines(s),
     ]
     st = advisor.STATS
     if st.calls:
