@@ -144,3 +144,13 @@ def test_recurring_error_reaches_the_advisor_with_count_and_this_turns_calls(bou
     for attempt in range(3):
         assert f"--attempt {attempt}" in sent
     assert "read_file(path='deploy.sh') -> ok" in sent and "Stage: stuck" in sent
+
+
+def test_tool_description_carries_the_timing_guidance_within_budget():
+    """The description is paid for on every request: keep it under about 150 words."""
+    text = PKG.TOOL_DESCRIPTION
+    assert len(text.split()) < 150
+    for trigger in ("before committing to an approach", "same error recurs", "before irreversible actions",
+                    "before declaring a non-trivial task done", "detailed answer that needs deep world knowledge",
+                    "Do not call it for routine steps", "No suggestions."):
+        assert trigger in text

@@ -40,7 +40,9 @@ TOOL_DESCRIPTION = (
     "committing to an approach on a multi-step task, after initial orientation; when the same error recurs "
     "or progress stalls, and before changing approach; before irreversible actions (deletes, production "
     "changes, spending money, outbound messages); before declaring a non-trivial task done, after saving "
-    "the work. Do not call it for routine steps, single-fact questions, or twice for the same question. "
+    "the work; before giving a detailed answer that needs deep world knowledge, with your draft as context, "
+    "so it can correct facts and fill gaps. Do not call it for routine steps, single-fact questions, or "
+    "twice for the same question. "
     "Give the advice serious weight. If direct evidence contradicts it, call once more naming the "
     "conflict rather than silently ignoring it."
 )

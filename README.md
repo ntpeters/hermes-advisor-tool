@@ -12,7 +12,7 @@ This is a fork of [superlowburn/hermes-advisor](https://github.com/superlowburn/
 
 | | What happens |
 | --- | --- |
-| `advisor` tool | The executor calls it before committing to an approach, when it is stuck, before irreversible actions, and before declaring a task done. |
+| `advisor` tool | The executor calls it before committing to an approach, when it is stuck, before irreversible actions, before declaring a task done, and before giving a detailed answer that needs deep world knowledge, with its draft, so the advisor can correct facts and fill gaps. |
 | `/advisor <question>` | You ask, from the CLI, TUI, Desktop or any client of a Hermes gateway. The reply is shown to you, not to the executor. |
 | Gate (optional, off by default) | A small decision model reads each user message. In `nudge` mode it tells the executor to call the advisor; in `auto` mode it fetches the advice first and adds it to the turn. |
 
