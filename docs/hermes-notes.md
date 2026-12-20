@@ -160,6 +160,22 @@ shape, `requires_env`, loadability, declared tools, hooks and middleware against
 registers, built-in tool collisions, a security scan and core overrides. It warns on private core
 imports.
 
+### Checked end to end
+
+`hermes --run-module cProfile -o <file> <script>` runs a script inside Hermes' own environment. With
+it, the plugin was loaded by Hermes' real plugin manager in a scratch `HERMES_HOME`, with
+`auxiliary.advisor` pointed at a loopback stub. Hermes registered both task slots, `/advisor status`
+reported ready with no capability grant, and the advisor request carried `model` from
+`auxiliary.advisor`, `reasoning: {effort: high}` from the task's defaults, and the key from its
+`key_env`. The gate's direct request carried `max_tokens: 8` and `temperature: 0`, and `auto`
+injected the normalised advice.
+
+The advisor request carried **no `max_tokens`**. `agent/auxiliary_client.py` `_forwards_max_tokens`
+forwards it only where a route needs or honours it: the Anthropic Messages wire, OpenRouter, NVIDIA,
+Gemini native, Hermes-managed local servers, MoA reference slots, and provider profiles that opt in.
+On a plain OpenAI-compatible endpoint the server's default applies, so the plugin's `max_tokens`
+only takes effect on those routes. This is Hermes policy; the README says so.
+
 ## Not verified here
 
 - Whether the advisor tool's result is stored verbatim. Results go through `transform_tool_result` and

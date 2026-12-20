@@ -153,7 +153,7 @@ Under `plugins.entries.hermes-advisor-tool.settings` in `config.yaml`, or in `he
 | `model` | `""` | Advisor model, overriding `auxiliary.advisor`. Needs `llm.model_override`. |
 | `provider` | `""` | Advisor provider; empty means the main provider. Needs `llm.provider_override`. |
 | `reasoning_effort` | `high` | Passed to the advisor; `none` omits it. Read when the plugin loads. |
-| `max_tokens` | `2048` | Advisor output cap, reasoning included. |
+| `max_tokens` | `2048` | Advisor output cap, reasoning included. Hermes forwards it only on routes that need or honour it (Anthropic, OpenRouter, NVIDIA, Gemini, a Hermes-managed local server); a plain OpenAI-compatible endpoint uses its own default, so set the limit on that server. |
 | `timeout_s` | `180` | Advisor call timeout. |
 | `context_budget_tokens` | `12000` | Size of the brief. |
 | `max_suggestions` | `5` | Upper bound on ranked items. |
@@ -182,7 +182,7 @@ An invalid value falls back to its default, and `/advisor status` names it. Upst
 - `/advisor status` shows the effective settings, whether the advisor is ready and why not, missing grants, the gate's target and key, calls used this hour, the last call's latency and brief size, non-conforming replies, and any invalid settings. It never prints key values.
 - `/advisor brief [question]` shows exactly what the advisor would read, without calling it.
 - `debug: true` keeps the latest 50 briefs and raw replies on disk (see [Privacy and cost](#privacy-and-cost)).
-- An empty reply from a reasoning model usually means it spent `max_tokens` thinking: raise `max_tokens` or lower `reasoning_effort`.
+- An empty reply from a reasoning model usually means it spent its output budget thinking: raise `max_tokens` (or the server's own limit, for a plain OpenAI-compatible endpoint) or lower `reasoning_effort`.
 
 ## What differs from upstream
 
