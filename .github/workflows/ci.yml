@@ -1,0 +1,88 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    name: Unit tests (Python ${{ matrix.python }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # Hermes supports Python 3.11 to 3.14, and the plugin runs in its interpreter.
+        python: ["3.11", "3.14"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install pytest
+      - run: python -m pytest -q -rs
+
+  hermes:
+    name: Against Hermes ${{ matrix.hermes }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        hermes: [release, main]
+    steps:
+      - name: Keep Hermes' state in the runner's temp directory
+        run: echo "HERMES_HOME=$RUNNER_TEMP/hermes-home" >> "$GITHUB_ENV"
+      - name: Pick the Hermes ref
+        id: ref
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "${{ matrix.hermes }}" = release ]; then
+            echo "ref=$(gh api repos/NousResearch/hermes-agent/releases/latest --jq .tag_name)" >> "$GITHUB_OUTPUT"
+          else
+            echo "ref=main" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@v4
+        with:
+          path: plugin
+      - uses: actions/checkout@v4
+        with:
+          repository: NousResearch/hermes-agent
+          ref: ${{ steps.ref.outputs.ref }}
+          path: hermes-agent
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install ./hermes-agent pytest
+      - name: hermes plugins validate
+        working-directory: plugin
+        run: hermes plugins validate .
+      - name: Plugin Doctor
+        working-directory: plugin
+        run: hermes plugins doctor --ci .
+      - name: Unit and host-contract tests
+        working-directory: plugin
+        env:
+          PYTHONPATH: ${{ github.workspace }}/hermes-agent
+        run: python -m pytest -q -rs
+
+  lint:
+    # Counts, not a gate: a newer checker's new rules must not fail a build.
+    name: Lint counts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install ruff mypy
+      - name: ruff
+        run: ruff check --no-cache --exit-zero --statistics . | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: mypy (strict, the plugin package)
+        run: |
+          pkg="$(mktemp -d)"
+          ln -s "$PWD" "$pkg/hermes_advisor_tool"
+          MYPYPATH="$pkg" mypy -p hermes_advisor_tool | tee -a "$GITHUB_STEP_SUMMARY" || true

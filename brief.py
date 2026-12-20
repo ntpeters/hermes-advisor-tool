@@ -13,9 +13,11 @@ from __future__ import annotations
 import json
 import math
 import re
-from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 from . import history
 
@@ -30,6 +32,9 @@ FLEX_SHARES = {"evidence": 0.30, "timeline": 0.15, "recent": 0.35}
 TIMELINE_CALLS = 12          # tool calls listed per timeline turn
 EVIDENCE_ITEM = 1500         # characters per Key evidence entry
 RESULT_TRIM = 2000           # Recent activity cuts tool results longer than this to head and tail
+REGROW_MIN = 400             # unused characters worth another pass that grows Recent activity
+MIN_IDENT = 4                # shortest identifier taken from the question
+MIN_TERM = 3                 # shortest question term matched against history
 
 OPEN = "<brief>"
 CLOSE = "</brief>"
@@ -83,7 +88,7 @@ class Item:
 
     turn: int
     name: str
-    args: Any
+    args: object
     result: str = ""
     ok: bool = True
     error: str = ""
@@ -100,12 +105,13 @@ class Turn:
     current: bool = False
 
 
-def _parse_args(raw: Any) -> Any:
+def _parse_args(raw: object) -> object:
     if isinstance(raw, str):
         try:
-            return json.loads(raw)
+            parsed: object = json.loads(raw)
         except (ValueError, TypeError):
             return raw
+        return parsed
     return raw
 
 
@@ -131,7 +137,35 @@ def _failure(result: str) -> str:
     return lines[0].strip() if lines else "error"
 
 
-def parse_turns(messages: list[Any]) -> list[Turn]:
+def _add_assistant(turn: Turn, message: dict[str, object], body: str, pending: dict[str, Item]) -> None:
+    calls = message.get("tool_calls") or []
+    for tc in calls if isinstance(calls, list) else []:
+        fn = tc.get("function") if isinstance(tc, dict) else None
+        fn = fn if isinstance(fn, dict) else {}
+        item = Item(turn.index, str(fn.get("name") or "?"), _parse_args(fn.get("arguments")))
+        turn.items.append(item)
+        pending[str((tc.get("id") if isinstance(tc, dict) else None) or len(pending))] = item
+    if not body:
+        return
+    if calls:
+        turn.notes.append(body)
+    else:
+        if turn.final:
+            turn.notes.append(turn.final)
+        turn.final = body
+
+
+def _add_result(turn: Turn, message: dict[str, object], body: str, pending: dict[str, Item]) -> None:
+    found = pending.pop(str(message.get("tool_call_id") or ""), None)
+    if found is None:
+        found = Item(turn.index, str(message.get("name") or "tool"), None)
+        turn.items.append(found)
+    found.result = body
+    found.error = _failure(body)
+    found.ok = not found.error
+
+
+def parse_turns(messages: list[object]) -> list[Turn]:
     """Turns numbered by user message, as history.Session.turn is; anything before the
     first user message is turn 0."""
     turns: list[Turn] = []
@@ -148,29 +182,10 @@ def parse_turns(messages: list[Any]) -> list[Turn]:
             continue
         if not turns:
             turns.append(Turn(index=0))
-        turn = turns[-1]
         if role == "assistant":
-            calls = m.get("tool_calls") or []
-            for tc in calls if isinstance(calls, list) else []:
-                fn = (tc.get("function") or {}) if isinstance(tc, dict) else {}
-                item = Item(turn.index, str(fn.get("name") or "?"), _parse_args(fn.get("arguments")))
-                turn.items.append(item)
-                pending[str(tc.get("id") or len(pending))] = item
-            if body:
-                if calls:
-                    turn.notes.append(body)
-                else:
-                    if turn.final:
-                        turn.notes.append(turn.final)
-                    turn.final = body
+            _add_assistant(turns[-1], m, body, pending)
         elif role == "tool":
-            item = pending.pop(str(m.get("tool_call_id") or ""), None)
-            if item is None:
-                item = Item(turn.index, str(m.get("name") or "tool"), None)
-                turn.items.append(item)
-            item.result = body
-            item.error = _failure(body)
-            item.ok = not item.error
+            _add_result(turns[-1], m, body, pending)
     return turns
 
 
@@ -189,7 +204,7 @@ def session_turns(state: history.Session) -> list[Turn]:
 
 # ---------------------------------------------------------------- rendering
 
-def short_args(args: Any, limit: int = 160) -> str:
+def short_args(args: object, limit: int = 160) -> str:
     if isinstance(args, dict):
         parts = []
         for key, value in args.items():
@@ -213,8 +228,7 @@ def render_turn_full(turn: Turn, result_limit: int, *, whole: bool = False) -> s
     lines = [f"### Turn {turn.index}" + (" (current)" if turn.current else "")]
     if turn.user:
         lines.append(f"User: {turn.user if whole else clip(turn.user, 1500)}")
-    for note in turn.notes:
-        lines.append(f"Assistant: {note if whole else clip(note, 600)}")
+    lines += [f"Assistant: {note if whole else clip(note, 600)}" for note in turn.notes]
     lines += [render_item(i, 10**9 if whole else result_limit) for i in turn.items]
     if turn.final:
         lines.append(f"Assistant: {turn.final if whole else clip(turn.final, 1500)}")
@@ -262,16 +276,19 @@ class Candidate:
     text: str
 
 
+def _identifier_like(word: str) -> bool:
+    """snake_case, dotted.names, camelCase or PascalCase: names, not ordinary words."""
+    if len(word) < MIN_IDENT:
+        return False
+    return "_" in word or "." in word or any(c.isupper() for c in word[1:])
+
+
 def question_terms(question: str, context: str) -> set[str]:
     source = f"{question}\n{context}"
     terms = {m.group(0).lower() for m in _PATHLIKE.finditer(source)}
     terms |= {next(g for g in m.groups() if g).lower() for m in _QUOTED.finditer(source)}
-    for m in _IDENT.finditer(source):
-        word = m.group(0)
-        if len(word) >= 4 and ("_" in word or "." in word or (word[0].islower() and any(c.isupper() for c in word))
-                               or (word[0].isupper() and any(c.isupper() for c in word[1:]))):
-            terms.add(word.lower())
-    return {t for t in terms if len(t) >= 3}
+    terms |= {m.group(0).lower() for m in _IDENT.finditer(source) if _identifier_like(m.group(0))}
+    return {t for t in terms if len(t) >= MIN_TERM}
 
 
 def _overlap(text: str, terms: set[str]) -> int:
@@ -279,7 +296,7 @@ def _overlap(text: str, terms: set[str]) -> int:
     return sum(1 for t in terms if t in low)
 
 
-def _arg(args: Any, keys: tuple[str, ...]) -> str:
+def _arg(args: object, keys: tuple[str, ...]) -> str:
     if isinstance(args, dict):
         for key in keys:
             if args.get(key):
@@ -313,49 +330,58 @@ def recurring_errors(turns: list[Turn]) -> list[str]:
     return [f"[{_error_label(g)}] {one_line(g[-1])}" for g in error_groups(turns) if len(g) > 1]
 
 
-def evidence_candidates(turns: list[Turn], recent: set[int], *, stage: str, terms: set[str]) -> list[Candidate]:
-    last = max((t.index for t in turns), default=1) or 1
-    out: list[Candidate] = []
-    # Failed calls, near-identical ones merged: a recurring error is itself the signal.
+def _error_candidates(turns: list[Turn], recent: set[int], stage: str, last: int) -> list[Candidate]:
+    """Failed calls, near-identical ones merged: a recurring error is itself the signal."""
+    out = []
     for members in error_groups(turns):
         latest = members[-1]
-        if len(members) < 2 and latest.turn in recent:
+        if len(members) == 1 and latest.turn in recent:
             continue  # a single error already shown in Recent activity
-        label = _error_label(members)
         body = clip(latest.result, 600) if latest.result.strip() else ""
         score = 100 + 10 * min(len(members), 5) + (20 if stage == "stuck" else 0) + 5 * latest.turn / last
-        out.append(Candidate(score, f"[{label}] {one_line(latest)}" + (f"\n{body}" if body else "")))
+        out.append(Candidate(score, f"[{_error_label(members)}] {one_line(latest)}" + (f"\n{body}" if body else "")))
+    return out
+
+
+def _item_candidate(item: Item, turn: int, stage: str, terms: set[str], rec: float) -> Candidate | None:
+    lexical = 25 * min(_overlap(f"{short_args(item.args, 400)}\n{item.result}", terms), 3)
+    path, change = _arg(item.args, _PATH_KEYS), _arg(item.args, _CHANGE_KEYS)
+    if _WRITE_TOOL.search(item.name) and (path or change):
+        text = f"[turn {turn}, file change] {item.name} {path}".rstrip()
+        return Candidate((120 if stage == "verify" else 60) + lexical + rec,
+                         text + (f"\n{clip(change, 800)}" if change else ""))
+    if _SHELL_TOOL.search(item.name) and _TEST_COMMAND.search(_arg(item.args, _COMMAND_KEYS)):
+        return Candidate((110 if stage == "verify" else 40) + lexical + rec,
+                         f"[turn {turn}, test/build output] {one_line(item)}\n{clip(item.result, 900)}")
+    if lexical:
+        return Candidate(20 + lexical + rec, f"[turn {turn}, mentions the question] {render_item(item, 900)}")
+    return None
+
+
+def _message_candidates(turn: Turn, stage: str, terms: set[str], rec: float) -> list[Candidate]:
+    out = []
+    if turn.user and _CONSTRAINT.search(turn.user):
+        bonus = 20 if stage == "risk" else (10 if stage == "plan" else 0)
+        score = 70 + bonus + 25 * min(_overlap(turn.user, terms), 3) + rec
+        out.append(Candidate(score, f"[turn {turn.index}, user constraint] {clip(turn.user, 800)}"))
+    elif turn.user and (hits := _overlap(turn.user, terms)):
+        out.append(Candidate(20 + 25 * min(hits, 3) + rec, f"[turn {turn.index}, user] {clip(turn.user, 800)}"))
+    if turn.final and (hits := _overlap(turn.final, terms)):
+        out.append(Candidate(15 + 25 * min(hits, 3) + rec, f"[turn {turn.index}, assistant] {clip(turn.final, 800)}"))
+    return out
+
+
+def evidence_candidates(turns: list[Turn], recent: set[int], *, stage: str, terms: set[str]) -> list[Candidate]:
+    """Key evidence, best first: errors, then by kind, overlap with the question and recency."""
+    last = max((t.index for t in turns), default=1) or 1
+    out = _error_candidates(turns, recent, stage, last)
     for turn in turns:
         if turn.index in recent:
             continue
         rec = 5 * turn.index / last
-        for item in turn.items:
-            if not item.ok:
-                continue  # covered by the error groups
-            blob = f"{short_args(item.args, 400)}\n{item.result}"
-            lexical = 25 * min(_overlap(blob, terms), 3)
-            path, change = _arg(item.args, _PATH_KEYS), _arg(item.args, _CHANGE_KEYS)
-            command = _arg(item.args, _COMMAND_KEYS)
-            if _WRITE_TOOL.search(item.name) and (path or change):
-                score = (120 if stage == "verify" else 60) + lexical + rec
-                text = f"[turn {turn.index}, file change] {item.name} {path}".rstrip()
-                out.append(Candidate(score, text + (f"\n{clip(change, 800)}" if change else "")))
-            elif _SHELL_TOOL.search(item.name) and _TEST_COMMAND.search(command):
-                score = (110 if stage == "verify" else 40) + lexical + rec
-                out.append(Candidate(score, f"[turn {turn.index}, test/build output] {one_line(item)}\n"
-                                            f"{clip(item.result, 900)}"))
-            elif lexical:
-                out.append(Candidate(20 + lexical + rec, f"[turn {turn.index}, mentions the question] "
-                                                         f"{render_item(item, 900)}"))
-        if turn.user and _CONSTRAINT.search(turn.user):
-            bonus = 20 if stage == "risk" else (10 if stage == "plan" else 0)
-            score = 70 + bonus + 25 * min(_overlap(turn.user, terms), 3) + rec
-            out.append(Candidate(score, f"[turn {turn.index}, user constraint] {clip(turn.user, 800)}"))
-        elif turn.user and (hits := _overlap(turn.user, terms)):
-            out.append(Candidate(20 + 25 * min(hits, 3) + rec, f"[turn {turn.index}, user] {clip(turn.user, 800)}"))
-        if turn.final and (hits := _overlap(turn.final, terms)):
-            out.append(Candidate(15 + 25 * min(hits, 3) + rec,
-                                 f"[turn {turn.index}, assistant] {clip(turn.final, 800)}"))
+        out += [c for item in turn.items if item.ok
+                and (c := _item_candidate(item, turn.index, stage, terms, rec)) is not None]
+        out += _message_candidates(turn, stage, terms, rec)
     out.sort(key=lambda c: c.score, reverse=True)
     return out
 
@@ -530,7 +556,7 @@ def build(state: history.Session | None, *, question: str, stage: str = "", cont
         evidence_body = _fill([clip(c.text, EVIDENCE_ITEM) for c in candidates], evidence_limit,
                               newest_first=False, what="lower-ranked items", skip=True)
         leftover = evidence_limit - len(evidence_body)
-        if leftover < 400:
+        if leftover < REGROW_MIN:
             break
         recent_limit = len(recent_body) + leftover
         result_limit += leftover // 4

@@ -1,13 +1,19 @@
 name: hermes-advisor-tool
-version: 0.1.1
+version: 0.2.0
+manifest_version: 2
+api_version: 1
 description: >
-  Advisor strategy for Hermes: the main model consults a larger advisor model, such as a
-  locally hosted open-weight one, only at decision points. Never switches the main model,
-  so its prompt cache stays warm.
-author: superlowburn
+  Lets the main model consult a larger advisor model, such as a locally hosted open-weight
+  one, only at decision points, through an advisor tool, /advisor, and an optional gate.
+  The advisor reads a compact, redacted brief of the session and returns ranked
+  suggestions or "No suggestions.". The main model never changes, so its prompt cache
+  stays warm. Each consult sends the brief to the advisor model you configure; with the
+  gate on, each user message over gate.min_message_chars is also sent to the gate's model.
+  Nothing is stored on disk unless debug is on. A fork of superlowburn/hermes-advisor.
+author: ntpeters
 license: MIT
-homepage: https://github.com/superlowburn/hermes-advisor
-tags: [advisor, routing, cost]
+homepage: https://github.com/ntpeters/hermes-advisor-tool
+tags: [advisor, routing, cost, local-models, review]
 requires_hermes: ">=1.0.7"
 # Only needed when the plugin's own model/provider settings are used; an advisor configured
 # in auxiliary.advisor needs neither.

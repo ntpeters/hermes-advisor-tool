@@ -7,12 +7,16 @@ reported by ``/advisor status``.
 
 from __future__ import annotations
 
+import dataclasses
 import logging
 import math
+import re
 import threading
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, TypeVar
+
+T = TypeVar("T")
 
 logger = logging.getLogger(__name__)
 
@@ -25,6 +29,7 @@ GATE_TASK = "advisor_gate"
 GATE_MODES = ("off", "nudge", "auto")
 SCORE_MODES = ("binary", "logprob")
 REASONING_EFFORTS = ("", "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra")
+_ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 # Hermes' plugins.hook_callback_timeout default: pre_llm_call callbacks running longer are abandoned.
 HOOK_TIMEOUT_DEFAULT_S = 30.0
 
@@ -120,7 +125,7 @@ class _Reader:
         self.prefix = prefix
         self.problems: list[str] = []
 
-    def _bad(self, key: str, value: Any, expected: str, default: Any) -> Any:
+    def _bad(self, key: str, value: object, expected: str, default: T) -> T:
         self.problems.append(f"{self.prefix}{key}: expected {expected}, got {value!r}; using {default!r}")
         return default
 
@@ -147,11 +152,11 @@ class _Reader:
 
     def number(self, key: str, default: float, low: float, high: float = math.inf) -> float:
         value = self.data.get(key, default)
+        if isinstance(value, bool) or not isinstance(value, int | float | str):
+            return float(self._bad(key, value, "a number", default))
         try:
-            if isinstance(value, bool):
-                raise TypeError
             result = float(value)
-        except (TypeError, ValueError):
+        except ValueError:
             return float(self._bad(key, value, "a number", default))
         if not math.isfinite(result) or not low <= result <= high:
             span = f"{low:g} or more" if high == math.inf else f"{low:g} to {high:g}"
@@ -175,7 +180,7 @@ class _Reader:
         return tuple(str(v).strip() for v in value if str(v).strip())
 
 
-def _mapping(value: Any) -> Mapping[str, Any]:
+def _mapping(value: object) -> Mapping[str, Any]:
     return value if isinstance(value, Mapping) else {}
 
 
@@ -266,6 +271,10 @@ def from_mapping(raw: Mapping[str, Any]) -> Settings:
         timeout_s=g.number("timeout_s", gd.timeout_s, 0.1, 600.0),
         reasoning=g.flag("reasoning", default=gd.reasoning),
     )
+    if gate.api_key_env and not _ENV_NAME.match(gate.api_key_env):
+        # Likely the key itself pasted in place of its variable's name: never echo it.
+        g.problems.append("gate.api_key_env: expected the name of an environment variable; value not shown")
+        gate = dataclasses.replace(gate, api_key_env="")
     if not isinstance(merged.get("gate", {}), Mapping):
         r.problems.append("gate: expected a mapping of gate.* settings; using the defaults")
     return Settings(
@@ -292,7 +301,7 @@ def from_mapping(raw: Mapping[str, Any]) -> Settings:
 
 
 def _read_hermes_config() -> Mapping[str, Any]:
-    from hermes_cli.config import load_config_readonly  # public plugin API
+    from hermes_cli.config import load_config_readonly  # noqa: PLC0415 - public plugin API, host only
 
     return _mapping(load_config_readonly())
 
@@ -305,7 +314,7 @@ def load() -> Settings:
     """Current settings; defaults when the config can't be read."""
     try:
         raw = config_source()
-    except Exception:  # noqa: BLE001 - a config IO failure must not break a turn
+    except Exception:  # a config IO failure must not break a turn
         logger.debug("advisor: config read failed; using defaults", exc_info=True)
         return DEFAULTS
     return from_mapping(raw)

@@ -64,6 +64,7 @@ _UNCLOSED_OPEN = re.compile(r"^\s*<(think|thinking|reasoning|reflection)\b[^>]*>
 _ITEM = re.compile(r"^ ?(?:\*\*)?(\d{1,2})[.)](?:\*\*)?\s+(\S.*)$")
 _CONFORMING_ITEM = re.compile(r"^\[P[123]\] \S")
 _CONTINUATION = re.compile(r"^(\s+\S|[`$])")
+MAX_ITEM_LINES = 3  # an item's own line plus up to two (a command or a path)
 _NO_SUGGESTIONS = re.compile(r"\bno suggestions\b", re.IGNORECASE)
 _INSUFFICIENT = re.compile(r"\binsufficient context\s*:\s*(\S.*)$", re.IGNORECASE | re.MULTILINE)
 
@@ -87,11 +88,9 @@ _stats_lock = threading.Lock()
 
 def strip_reasoning(text: str) -> str:
     text = _REASONING.sub("", text)
-    close = None
-    for close in _DANGLING_CLOSE.finditer(text):
-        pass
-    if close is not None:  # an opening tag the server swallowed: everything before was reasoning
-        text = text[close.end():]
+    closes = list(_DANGLING_CLOSE.finditer(text))
+    if closes:  # an opening tag the server swallowed: everything before was reasoning
+        text = text[closes[-1].end():]
     if _UNCLOSED_OPEN.match(text):  # reasoning cut off by max_tokens: no answer at all
         return ""
     return text.strip()
@@ -108,7 +107,8 @@ def normalize(raw: str, max_suggestions: int) -> tuple[str, bool]:
         if match:
             items.append([match.group(2).strip()])
             trailing_gap = False
-        elif items and line.strip() and not trailing_gap and _CONTINUATION.match(line) and len(items[-1]) < 3:
+        elif (items and line.strip() and not trailing_gap and _CONTINUATION.match(line)
+              and len(items[-1]) < MAX_ITEM_LINES):
             items[-1].append(line.strip())
         elif items and not line.strip():
             trailing_gap = True
@@ -221,7 +221,7 @@ def _dump(session_id: str | None, purpose: str, brief_text: str, raw: str) -> No
         logger.warning("advisor: could not write debug output", exc_info=True)
 
 
-def handle_tool(args: dict[str, Any], session_id: str | None = None, **_: Any) -> str:
+def handle_tool(args: object, session_id: str | None = None, **_: object) -> str:
     """The `advisor` tool. Always returns JSON: the advice, or an error telling the executor
     to continue on its own judgment. Never raises."""
     args = args if isinstance(args, dict) else {}

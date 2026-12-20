@@ -8,6 +8,7 @@ import sys
 import types
 
 import pytest
+
 from conftest import PKG, ROOT, FakeCtx, MinimalCtx, module
 
 config = module("config")
@@ -55,14 +56,14 @@ def test_trust_error_becomes_actionable(bound):
         pass
 
     bound.llm.replies = [PluginLlmTrustError("cannot override the model")]
-    with pytest.raises(llm.LlmError, match="llm.model_override"):
+    with pytest.raises(llm.LlmError, match=r"llm\.model_override"):
         llm.complete([], task=config.ADVISOR_TASK, model="big-model", max_tokens=1, timeout=1)
 
 
 def test_missing_grant_refuses_before_calling(bound):
     bound.granted.clear()
     s = dataclasses.replace(config.DEFAULTS, model="big-model", provider="other")
-    with pytest.raises(advisor.NotConfiguredError, match="llm.provider_override, llm.model_override"):
+    with pytest.raises(advisor.NotConfiguredError, match=r"llm\.provider_override, llm\.model_override"):
         advisor.check_ready(s)
     bound.granted |= {llm.PROVIDER_GRANT, llm.MODEL_GRANT}
     advisor.check_ready(s)
@@ -125,7 +126,8 @@ def test_redact_forces_and_withholds_on_failure(ctx: FakeCtx):
     assert llm.redact("key sk-live-SECRET") == "key «redacted:sk-…»"
 
     def broken(text, *, force=False):
-        raise ValueError("bad pattern")
+        msg = "bad pattern"
+        raise ValueError(msg)
 
     ctx.redact_text = broken
     assert "withheld" in llm.redact("anything")

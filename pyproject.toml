@@ -27,13 +27,23 @@ ignore = [
 # The tests: pytest's style, fixtures, and checks that reach into the code
 # they test.
 "tests/*" = ["ANN", "PT", "S101", "SLF001", "INP001", "ARG", "N802", "PLR6301"]
+# The repository root is the plugin, and Hermes names it by its directory: hermes-advisor-tool.
+# It is loaded as a package under that id, never imported by this name.
+"__init__.py" = ["N999"]
 
 [tool.mypy]
 python_version = "3.11"
 strict = true
 warn_unreachable = true
-# The plugin directory is the package; tests load it under this name.
-explicit_package_bases = true
+# The plugin package only. Run as README.md's "Development" says: the repository root is the
+# package, so it is checked under the name the tests load it by, hermes_advisor_tool.
+exclude = ["^tests/", "/tests/"]
+
+# Hermes itself: the host process provides these at run time. They are not on the
+# checker's path, and llm.py and config.py import them only inside guarded calls.
+[[tool.mypy.overrides]]
+module = ["hermes_cli.*", "agent.*", "plugins.*"]
+ignore_missing_imports = true
 
 [tool.coverage.run]
 source = ["."]

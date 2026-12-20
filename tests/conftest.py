@@ -6,13 +6,17 @@ config are replaced per test.
 
 from __future__ import annotations
 
+import dataclasses
 import importlib.util
 import sys
-import types
 from pathlib import Path
-from typing import Any, Callable
+from typing import TYPE_CHECKING, Any
 
 import pytest
+
+if TYPE_CHECKING:
+    import types
+    from collections.abc import Callable
 
 ROOT = Path(__file__).resolve().parents[1]
 PKG_NAME = "hermes_advisor_tool"
@@ -117,8 +121,6 @@ def ctx() -> FakeCtx:
 def bound(ctx: FakeCtx, monkeypatch: pytest.MonkeyPatch) -> Any:
     """A FakeCtx the plugin is registered on, with an advisor model configured. Patches go
     through monkeypatch, so they unwind in order with a test's own."""
-    import dataclasses
-
     config, llm = module("config"), module("llm")
     PKG.register(ctx)
     ctx.granted.add(llm.MODEL_GRANT)  # the configured model is an override

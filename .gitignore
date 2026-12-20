@@ -1,3 +1,11 @@
 __pycache__/
 *.pyc
 .pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+.coverage.*
+# Debug dumps (debug: true) go to <hermes home>/plugin-data/hermes-advisor-tool/debug/, never
+# here; these keep them out if a development HERMES_HOME is pointed inside the repository.
+plugin-data/
+debug/

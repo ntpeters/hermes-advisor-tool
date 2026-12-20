@@ -76,8 +76,8 @@ def clip_middle(text: str, keep: int) -> str:
     return f"{text[:head]}\n[... {len(text) - keep:,} chars omitted]\n{text[-tail:]}"
 
 
-def begin_turn(session_id: str, messages: list[Any], *, sender: str = "", platform: str = "",
-               model: str = "", turn_id: str = "") -> None:
+def begin_turn(session_id: str, messages: list[Any], *, sender: str = "",  # noqa: PLR0913 - the hook's fields
+               platform: str = "", model: str = "", turn_id: str = "") -> None:
     """A new user turn: store its history, reset the ledger and the per-turn count."""
     if not session_id:
         return
@@ -202,7 +202,7 @@ def recall(session_id: str | None) -> list[Any]:
     return s.messages if s is not None else []
 
 
-def text(content: Any) -> str:
+def text(content: object) -> str:
     """Plain text of a message's content; images become [image]."""
     if isinstance(content, str):
         return content
@@ -223,14 +223,12 @@ def text(content: Any) -> str:
 # ---------------------------------------------------------------- hooks
 # Hermes passes payload fields as keywords and adds new ones over time: read with .get().
 
-def on_post_tool_call(**kw: Any) -> None:
+def on_post_tool_call(**kw: object) -> None:
     result = kw.get("result")
     result_text = result if isinstance(result, str) else ("" if result is None else str(result))
     status = str(kw.get("status") or "ok").lower()
-    try:
-        duration = int(kw.get("duration_ms") or 0)
-    except (TypeError, ValueError):
-        duration = 0
+    raw_duration = kw.get("duration_ms")
+    duration = int(raw_duration) if isinstance(raw_duration, int | float) and not isinstance(raw_duration, bool) else 0
     record_tool(str(kw.get("session_id") or ""), ToolCall(
         name=str(kw.get("tool_name") or "?"), args=kw.get("args"),
         result=clip_middle(result_text, RESULT_KEEP), ok=status != "error",
@@ -238,13 +236,13 @@ def on_post_tool_call(**kw: Any) -> None:
     ))
 
 
-def on_post_llm_call(**kw: Any) -> None:
+def on_post_llm_call(**kw: object) -> None:
     messages = kw.get("conversation_history")
     if isinstance(messages, list):
         end_turn(str(kw.get("session_id") or ""), messages)
 
 
-def on_session_gone(**kw: Any) -> None:
+def on_session_gone(**kw: object) -> None:
     """on_session_finalize, on_session_reset and on_session_delete. Not on_session_end,
     which Hermes fires at the end of every turn."""
     ids = [str(kw.get("session_id") or "")]
@@ -254,5 +252,5 @@ def on_session_gone(**kw: Any) -> None:
     drop(*(i for i in ids if i))
 
 
-def on_post_compaction(**kw: Any) -> None:
+def on_post_compaction(**kw: object) -> None:
     rekey(str(kw.get("old_session_id") or ""), str(kw.get("session_id") or ""))

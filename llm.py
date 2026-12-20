@@ -42,7 +42,7 @@ class Reply:
     provider: str = ""
 
 
-def bind(ctx: Any) -> None:
+def bind(ctx: object) -> None:
     global _ctx  # noqa: PLW0603 - one host context per loaded plugin
     with _lock:
         _ctx = ctx
@@ -54,7 +54,7 @@ def _effort_defaults(effort: str) -> dict[str, Any]:
     return {} if effort in ("", "none") else {"reasoning_effort": effort}
 
 
-def register_tasks(ctx: Any, s: config.Settings) -> None:
+def register_tasks(ctx: object, s: config.Settings) -> None:
     """Register the advisor and gate task slots. Values from the plugin's settings become the
     slots' defaults, read once at load; the operator's ``auxiliary.<task>`` block wins over them."""
     register = getattr(ctx, "register_auxiliary_task", None)
@@ -90,7 +90,7 @@ def has_capability(capability: str) -> bool | None:
         return None
     try:
         return bool(probe(capability))
-    except Exception:  # noqa: BLE001 - an unreadable grant is reported as unknown
+    except Exception:  # an unreadable grant is reported as unknown
         logger.debug("advisor: capability probe failed for %s", capability, exc_info=True)
         return None
 
@@ -148,7 +148,7 @@ def redact(text: str) -> str:
         return text
     try:
         return str(redact_text(text, force=True))
-    except Exception:  # noqa: BLE001 - redaction failing must not leak: withhold the text
+    except Exception:  # redaction failing must not leak: withhold the text
         logger.warning("advisor: redaction failed; withholding the text", exc_info=True)
         return "[withheld: redaction failed]"
 
@@ -182,6 +182,6 @@ def data_dir() -> Path | None:
         from plugins.plugin_storage import plugin_data_dir  # noqa: PLC0415 - public plugin API, host only
 
         return Path(plugin_data_dir(config.PLUGIN_ID))
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.debug("advisor: no plugin data directory", exc_info=True)
         return None

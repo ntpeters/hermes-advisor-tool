@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 
 import pytest
+
 from conftest import module
 
 brief = module("brief")
@@ -45,7 +46,7 @@ def _state(messages, ledger=(), advice=()):
     return s
 
 
-def _call(name="terminal", args=None, result="ok", ok=True, error=""):
+def _call(name="terminal", args=None, result="ok", *, ok=True, error=""):
     return history.ToolCall(name, args or {"command": "pytest -x"}, result, ok, error)
 
 

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from typing import Any
 from urllib.parse import urlsplit
 
 from . import advisor, config, history, limits, llm
@@ -65,20 +64,23 @@ def _grant_lines(s: config.Settings) -> list[str]:
     return lines
 
 
+def _per(n: int, unit: str) -> str:
+    return f"{n} per {unit}" if n else f"unlimited per {unit}"
+
+
 def status(session_id: str = "", sender: str = "") -> str:
     s = config.load()
     model = s.effective_model or "(not configured)"
     reason = config.not_configured_reason(s, history.model(session_id))
     route = "plugin settings" if s.model else f"auxiliary.{config.ADVISOR_TASK}"
     effort = s.reasoning_effort or "none"
-    per = lambda n, unit: f"{n} per {unit}" if n else f"unlimited per {unit}"  # noqa: E731
     lines = [
-        f"Advisor: {model} ({route}); {'ready' if not reason else reason}",
-        f"  reasoning effort {effort}, max tokens {s.max_tokens}, timeout {s.timeout_s:g} s, "
-        f"brief budget {s.context_budget_tokens} tokens, up to {s.max_suggestions} suggestions",
+        f"Advisor: {model} ({route}); {reason or 'ready'}",
+        (f"  reasoning effort {effort}, max tokens {s.max_tokens}, timeout {s.timeout_s:g} s, "
+         f"brief budget {s.context_budget_tokens} tokens, up to {s.max_suggestions} suggestions"),
         *_grant_lines(s),
-        f"Limits: {per(s.max_per_turn, 'turn')}, {per(s.max_per_hour, 'hour')} per sender "
-        f"({limits.used_this_hour(sender)} used this hour), {per(s.max_per_session, 'session')}",
+        (f"Limits: {_per(s.max_per_turn, 'turn')}, {_per(s.max_per_hour, 'hour')} per sender "
+         f"({limits.used_this_hour(sender)} used this hour), {_per(s.max_per_session, 'session')}"),
         f"  allowed users: {len(s.allowed_users) or 'anyone'}; gate platforms: {', '.join(s.platforms) or 'all'}",
         *_gate_lines(s),
     ]
@@ -93,16 +95,20 @@ def status(session_id: str = "", sender: str = "") -> str:
     return "\n".join(lines)
 
 
-def handle_slash(raw_args: str, session_id: str = "", platform: str = "", source: Any = None,  # noqa: ARG001
-                 **_: Any) -> str:
+def handle_slash(raw_args: str, *, session_id: str = "", source: object = None, **_: object) -> str:
+    """/advisor. Hermes passes the calling session's id and, from the gateway, its source."""
     question = (raw_args or "").strip()
     sender = str(getattr(source, "user_id", "") or "") or history.sender(session_id)
     if question in ("help", "-h", "--help"):
         return USAGE
     if question in ("status", "config"):
-        return status(session_id, sender)
+        return llm.redact(status(session_id, sender))
     if question == "brief" or question.startswith("brief "):
         return show_brief(session_id, question[len("brief"):].strip())
+    return ask(session_id, question, sender)
+
+
+def ask(session_id: str, question: str, sender: str) -> str:
     s = config.load()
     try:
         advisor.check_ready(s, history.model(session_id))

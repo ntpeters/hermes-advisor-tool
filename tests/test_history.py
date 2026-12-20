@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import pytest
+
 from conftest import PKG, FakeCtx, module
 
 history = module("history")
@@ -43,7 +44,7 @@ def test_ledger_records_errors_and_skips_own_tool():
 
 def test_ledger_is_bounded():
     history.begin_turn("s", [])
-    for i in range(history.MAX_LEDGER + 5):
+    for _ in range(history.MAX_LEDGER + 5):
         history.on_post_tool_call(session_id="s", tool_name="t", args={}, result="x" * 20000, status="ok")
     state = history.snapshot("s")
     assert len(state.ledger) == history.MAX_LEDGER and state.ledger_dropped == 5
@@ -99,7 +100,7 @@ def test_hooks_tolerate_missing_and_unknown_fields(payload):
 
 def test_every_registered_hook_tolerates_an_empty_payload(ctx: FakeCtx):
     PKG.register(ctx)
-    for name, callbacks in ctx.hooks.items():
+    for callbacks in ctx.hooks.values():
         for callback in callbacks:
             callback()  # nothing at all
             callback(session_id="s", unknown_future_field=object())

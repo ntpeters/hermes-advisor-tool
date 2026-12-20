@@ -61,7 +61,7 @@ class GateError(RuntimeError):
     pass
 
 
-def _warn_once(key: str, message: str, *args: Any) -> None:
+def _warn_once(key: str, message: str, *args: object) -> None:
     with _warn_lock:
         if key in _warned:
             return
@@ -72,10 +72,10 @@ def _warn_once(key: str, message: str, *args: Any) -> None:
 def parse_binary(text: str) -> bool:
     """True for YES; NO, anything else or nothing counts as no."""
     match = _ANSWER.search(advisor.strip_reasoning(text or ""))
-    return bool(match) and match.group(1).upper() == "YES"
+    return match is not None and match.group(1).upper() == "YES"
 
 
-def p_yes(top_logprobs: Any) -> float | None:
+def p_yes(top_logprobs: object) -> float | None:
     """P(yes) / (P(yes) + P(no)) from the first token's top logprobs, or None."""
     yes = no = 0.0
     if not isinstance(top_logprobs, list):
@@ -83,14 +83,17 @@ def p_yes(top_logprobs: Any) -> float | None:
     for entry in top_logprobs:
         if not isinstance(entry, dict):
             continue
-        token = str(entry.get("token", "")).strip().strip(".!").upper()
-        try:
-            prob = math.exp(float(entry.get("logprob")))
-        except (TypeError, ValueError, OverflowError):
+        word = str(entry.get("token", "")).strip().strip(".!").upper()
+        logprob = entry.get("logprob")
+        if not isinstance(logprob, int | float) or isinstance(logprob, bool):
             continue
-        if token == "YES":
+        try:
+            prob = math.exp(float(logprob))
+        except OverflowError:
+            continue
+        if word == "YES":
             yes += prob
-        elif token == "NO":
+        elif word == "NO":
             no += prob
     return yes / (yes + no) if yes + no > 0 else None
 
@@ -166,9 +169,9 @@ def decide(text: str, g: config.GateSettings, *, timeout: float | None = None) -
         return None
 
 
-def on_pre_llm_call(session_id: str = "", user_message: Any = None, conversation_history: Any = None,  # noqa: PLR0913
-                    platform: str = "", sender_id: str = "", model: str = "", turn_id: str = "",
-                    **_: Any) -> dict[str, str] | None:
+def on_pre_llm_call(*, session_id: str = "", user_message: object = None,  # noqa: PLR0913 - Hermes' payload
+                    conversation_history: object = None, platform: str = "", sender_id: str = "", model: str = "",
+                    turn_id: str = "", **_: object) -> dict[str, str] | None:
     """Capture the turn's history, then run the gate if it is on. Never raises."""
     started = time.monotonic()
     sid = str(session_id or "")
@@ -177,45 +180,56 @@ def on_pre_llm_call(session_id: str = "", user_message: Any = None, conversation
                        model=str(model or ""), turn_id=str(turn_id or ""))
     try:
         return _gate(sid, history.text(user_message).strip(), str(platform or ""), str(model or ""), started)
-    except Exception:  # noqa: BLE001 - the gate must never break a turn
+    except Exception:
         logger.warning("advisor: gate error; turn continues untouched", exc_info=True)
         return None
 
 
-def _gate(session_id: str, text: str, platform: str, session_model: str, started: float) -> dict[str, str] | None:
-    s = config.load()
+def _skip(s: config.Settings, session_id: str, text: str, platform: str, session_model: str) -> str:
+    """Why the gate does not run for this message, or "" when it does."""
     g = s.gate
-    if g.mode == "off" or not g.target or not limits.gate_platform_allowed(platform, s):
-        return None
+    if g.mode == "off" or not g.target:
+        return "off or unconfigured"
+    if not limits.gate_platform_allowed(platform, s):
+        return f"platform {platform or '?'} not in platforms"
     if len(text) < g.min_message_chars:
-        return None
+        return "short message"
     if not limits.user_allowed(history.sender(session_id), s):
-        return None
+        return "sender not in allowed_users"
     try:
         advisor.check_ready(s, session_model)
     except advisor.NotConfiguredError as exc:
         _warn_once(f"gate-noadvisor-{exc}", "advisor: gate skipped: %s", exc)
+        return str(exc)
+    return ""
+
+
+def _gate(session_id: str, text: str, platform: str, session_model: str, started: float) -> dict[str, str] | None:
+    s = config.load()
+    if _skip(s, session_id, text, platform, session_model):
         return None
-    gate_timeout = g.timeout_s
+    gate_timeout = s.gate.timeout_s
     if s.hook_timeout_s:
         gate_timeout = min(gate_timeout, max(s.hook_timeout_s - HOOK_MARGIN_S, 0.5))
-    decision = decide(text, g, timeout=gate_timeout)
+    decision = decide(text, s.gate, timeout=gate_timeout)
     if decision is None or not decision.escalate:
         return None
     score = f" p={decision.score:.2f}" if decision.score is not None else ""
-    if g.mode == "nudge":
+    if s.gate.mode == "nudge":
         # No permit(): the advisor tool checks the caps itself, so a nudge must not spend a slot.
         logger.info("advisor: gate%s -> nudge", score)
         return {"context": NUDGE}
+    return _auto(s, session_id, score, started)
+
+
+def _auto(s: config.Settings, session_id: str, score: str, started: float) -> dict[str, str] | None:
     denied = limits.permit(session_id, s, path="auto")
-    if denied:
-        logger.info("advisor: gate%s but %s", score, denied)
-        return None
     timeout = s.timeout_s
     if s.hook_timeout_s:  # Hermes abandons a pre_llm_call callback that runs past this
         timeout = min(timeout, s.hook_timeout_s - (time.monotonic() - started) - HOOK_MARGIN_S)
-    if timeout < MIN_CONSULT_S:
-        logger.info("advisor: gate%s but too little of plugins.hook_callback_timeout is left for auto", score)
+    if denied or timeout < MIN_CONSULT_S:
+        logger.info("advisor: gate%s but %s", score,
+                    denied or "too little of plugins.hook_callback_timeout is left for auto")
         return None
     logger.info("advisor: gate%s -> auto (timeout %.0f s)", score, timeout)
     try:

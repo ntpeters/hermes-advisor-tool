@@ -67,7 +67,8 @@ def test_never_raises_on_garbage():
 
 def test_load_uses_defaults_when_config_unreadable(monkeypatch):
     def broken():
-        raise OSError("disk gone")
+        msg = "disk gone"
+        raise OSError(msg)
 
     monkeypatch.setattr(config, "config_source", broken)
     assert config.load() == config.DEFAULTS
@@ -123,3 +124,12 @@ def test_status_never_prints_secrets_or_url_paths(monkeypatch):
     assert "https://gate.example:8443" in text and "$GATE_KEY" in text
     for leaked in ("hunter2", "user:", "key=abc", "sk-secret-value", "/v1"):
         assert leaked not in text
+
+
+def test_a_pasted_key_is_never_echoed(monkeypatch):
+    s = config.from_mapping(_raw({"model": "example-model", "gate": {
+        "mode": "nudge", "base_url": "http://localhost:8080/v1", "api_key_env": "sk-live-abc123 secret"}}))
+    assert s.gate.api_key_env == ""
+    assert any("api_key_env" in p for p in s.problems) and not any("sk-live" in p for p in s.problems)
+    monkeypatch.setattr(config, "load", lambda: s)
+    assert "sk-live" not in commands.status()

@@ -6,6 +6,7 @@ import dataclasses
 import json
 
 import pytest
+
 from conftest import module
 
 advisor = module("advisor")
@@ -60,7 +61,8 @@ def test_list_truncated_and_renumbered():
 
 
 def test_two_line_items_keep_their_command():
-    raw = "1. [P1] Reinstall the venv - imports fail\n   `python -m venv .venv && pip install -r requirements.txt`\nDone."
+    raw = ("1. [P1] Reinstall the venv - imports fail\n"
+           "   `python -m venv .venv && pip install -r requirements.txt`\nDone.")
     text, ok = advisor.normalize(raw, 5)
     assert text == ("1. [P1] Reinstall the venv - imports fail\n"
                     "   `python -m venv .venv && pip install -r requirements.txt`") and ok
@@ -122,7 +124,8 @@ def test_context_is_capped(bound):
 
 def test_handler_never_raises(bound, monkeypatch):
     def broken():
-        raise RuntimeError("config exploded")
+        msg = "config exploded"
+        raise RuntimeError(msg)
 
     monkeypatch.setattr(config, "load", broken)
     for args in (None, {}, {"question": 5, "stage": ["x"]}):

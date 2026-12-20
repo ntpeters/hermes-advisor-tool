@@ -20,12 +20,17 @@ that changed mid-session would invalidate the executor's prompt cache.
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import TYPE_CHECKING, Any, Protocol
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 try:
     from . import advisor, commands, config, gate, history, llm
-except ImportError:  # imported bare (pytest collecting the repo root as a package)
-    advisor = commands = config = gate = history = llm = None  # type: ignore[assignment]
+except ImportError:  # imported bare, not as a package (pytest collecting the repo root)
+    LOADED = False
+else:
+    LOADED = True
 
 logger = logging.getLogger(__name__)
 
@@ -70,8 +75,18 @@ OPTIONAL_HOOKS = ("post_tool_call", "post_llm_call", "on_session_finalize", "on_
                   "on_session_delete", "post_compaction")
 
 
-def _optional_hooks() -> dict[str, Any]:
-    assert history is not None
+class HostContext(Protocol):
+    """The registrars every Hermes PluginContext has; the plugin probes for the rest."""
+
+    def register_tool(self, name: str, toolset: str, schema: dict[str, Any], handler: Callable[..., str],
+                      **kwargs: object) -> object: ...
+
+    def register_hook(self, hook_name: str, callback: Callable[..., object]) -> object: ...
+
+    def register_command(self, name: str, handler: Callable[..., str], **kwargs: object) -> object: ...
+
+
+def _optional_hooks() -> dict[str, Callable[..., None]]:
     return {
         "post_tool_call": history.on_post_tool_call,
         "post_llm_call": history.on_post_llm_call,
@@ -83,9 +98,9 @@ def _optional_hooks() -> dict[str, Any]:
     }
 
 
-def register(ctx: Any) -> None:
-    if advisor is None or commands is None or config is None or gate is None or history is None or llm is None:
-        msg = "advisor must be loaded as a package"
+def register(ctx: HostContext) -> None:
+    if not LOADED:
+        msg = "hermes-advisor-tool must be loaded as a package"
         raise ImportError(msg)
     llm.bind(ctx)
     llm.register_tasks(ctx, config.load())

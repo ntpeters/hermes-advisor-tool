@@ -6,6 +6,7 @@ import dataclasses
 import json
 
 import pytest
+
 from conftest import module
 
 advisor = module("advisor")

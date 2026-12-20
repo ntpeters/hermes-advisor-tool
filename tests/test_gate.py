@@ -9,6 +9,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
+
 from conftest import module
 
 advisor = module("advisor")
@@ -92,7 +93,7 @@ def test_logprob_threshold(bound, endpoint, monkeypatch):
 
 
 def test_logprob_falls_back_to_binary_and_logs_once(bound, endpoint, monkeypatch, caplog):
-    sent, replies = endpoint
+    _, replies = endpoint
     monkeypatch.setattr(config, "load", lambda: _settings(score_mode="logprob"))
     replies += [_completion("YES"), _completion("YES")]
     with caplog.at_level("INFO"):
@@ -237,7 +238,7 @@ def test_hermes_route(bound, monkeypatch):
 
 def test_gate_redacts_what_it_sends(bound, endpoint, monkeypatch):
     sent, _ = endpoint
-    monkeypatch.setattr(config, "load", lambda: _settings())
+    monkeypatch.setattr(config, "load", _settings)
     _hook(user_message=f"{HARD} my key is sk-live-SECRET")
     assert "sk-live-SECRET" not in sent[0]["body"]["messages"][1]["content"]
 
