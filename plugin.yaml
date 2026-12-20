@@ -18,6 +18,12 @@ provides_tools:
   - advisor
 provides_hooks:
   - pre_llm_call
+  - post_tool_call
+  - post_llm_call
+  - on_session_finalize
+  - on_session_reset
+  - on_session_delete
+  - post_compaction
 config_schema:
   enabled:
     type: bool

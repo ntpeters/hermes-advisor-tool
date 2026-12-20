@@ -8,7 +8,7 @@ import sys
 import types
 
 import pytest
-from conftest import PKG, FakeCtx, MinimalCtx, module
+from conftest import PKG, ROOT, FakeCtx, MinimalCtx, module
 
 config = module("config")
 llm = module("llm")
@@ -137,3 +137,22 @@ def test_secret_reads_environment_outside_hermes(monkeypatch):
     monkeypatch.setenv("ADVISOR_TEST_KEY", " value ")
     assert llm.secret("ADVISOR_TEST_KEY") == "value"
     assert llm.secret("") == ""
+
+
+def _manifest_list(key):
+    """A top-level block list from plugin.yaml, without a YAML parser (stdlib only)."""
+    lines = (ROOT / "plugin.yaml").read_text().splitlines()
+    start = lines.index(f"{key}:") + 1
+    items = []
+    for line in lines[start:]:
+        if not line.startswith("  - "):
+            break
+        items.append(line[4:].strip())
+    return items
+
+
+def test_manifest_declares_what_register_registers(ctx: FakeCtx):
+    PKG.register(ctx)
+    assert sorted(_manifest_list("provides_hooks")) == sorted(ctx.hooks)
+    assert _manifest_list("provides_tools") == list(ctx.tools)
+    assert sorted(_manifest_list("capabilities")) == sorted([llm.PROVIDER_GRANT, llm.MODEL_GRANT])
