@@ -83,7 +83,7 @@ def handle_slash(raw_args: str, session_id: str = "", platform: str = "", source
     if question in ("status", "config"):
         return status(session_id, sender)
     s = config.load()
-    sid = session_id or history.last_session()
+    sid = session_id
     try:
         advisor.check_ready(s, history.model(sid))
     except advisor.NotConfiguredError as exc:
@@ -92,7 +92,7 @@ def handle_slash(raw_args: str, session_id: str = "", platform: str = "", source
     if denied:
         return f"advisor: {denied}"
     try:
-        r = advisor.consult(question, history.recall(session_id or None), purpose="slash",
+        r = advisor.consult(question, history.recall(sid), purpose="slash",
                             session_model=history.model(sid))
     except Exception as exc:  # noqa: BLE001 - shown to the user instead of a traceback
         return f"advisor unavailable: {exc}"

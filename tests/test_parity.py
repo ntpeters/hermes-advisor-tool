@@ -39,16 +39,16 @@ def test_transcript_keeps_tail_and_tool_calls():
     assert len(brief.render_transcript(msgs, 300)) < 400
 
 
-def test_history_store_lru_and_fallback(monkeypatch):
+def test_history_store_lru_and_isolation(monkeypatch):
     monkeypatch.setattr(history, "_history", type(history._history)())
     for i in range(history._MAX_SESSIONS + 3):
         history.remember(f"lru{i}", [{"role": "user", "content": str(i)}])
     assert "lru0" not in history._history and len(history._history) == history._MAX_SESSIONS
     assert history.recall("lru5") == [{"role": "user", "content": "5"}]
-    last = f"lru{history._MAX_SESSIONS + 2}"
-    assert history.recall("unknown") == history.recall(last)
+    # An unknown session sees nothing, never the last-active session's transcript.
+    assert history.recall("unknown") == [] and history.recall(None) == []
     history.remember("", [{"role": "user", "content": "ignored"}])
-    assert history.last_session() == last
+    assert history.recall("") == []
 
 
 def test_message_text_handles_parts_and_images():
@@ -101,3 +101,10 @@ def test_command_parsing(bound, monkeypatch):
     assert "<executor_question>\nis this safe?\n</executor_question>" in bound.llm.calls[0]["messages"][1]["content"]
     commands.handle_slash("")
     assert "What should I do next?" in bound.llm.calls[1]["messages"][1]["content"]
+
+
+def test_command_uses_its_own_session(bound):
+    history.remember("theirs", [{"role": "user", "content": "other-user-secret"}], "mallory")
+    bound.llm.replies = ["ok"]
+    commands.handle_slash("what now?", session_id="mine")
+    assert "other-user-secret" not in bound.llm.calls[0]["messages"][1]["content"]

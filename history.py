@@ -8,14 +8,12 @@ from typing import Any, Dict, List, Optional
 
 _lock = threading.Lock()
 _history: "OrderedDict[str, List[Any]]" = OrderedDict()
-_last_session: Optional[str] = None
 _MAX_SESSIONS = 64
 _senders: Dict[str, str] = {}
 _models: Dict[str, str] = {}
 
 
 def remember(session_id: str, messages: List[Any], sender_id: str = "", model: str = "") -> None:
-    global _last_session
     if not session_id:
         return
     with _lock:
@@ -25,15 +23,14 @@ def remember(session_id: str, messages: List[Any], sender_id: str = "", model: s
             _models[session_id] = str(model)
         _history[session_id] = messages
         _history.move_to_end(session_id)
-        _last_session = session_id
         while len(_history) > _MAX_SESSIONS:
             _history.popitem(last=False)
 
 
 def recall(session_id: Optional[str]) -> List[Any]:
+    """This session's history; empty for an unknown session, never another session's."""
     with _lock:
-        sid = session_id if session_id in _history else _last_session
-        return list(_history.get(sid, [])) if sid else []
+        return list(_history.get(session_id or "", []))
 
 
 def sender(session_id: Optional[str]) -> str:
@@ -45,11 +42,6 @@ def model(session_id: Optional[str]) -> str:
     """The executor model this session last ran on ("" before its first turn)."""
     with _lock:
         return _models.get(session_id or "", "")
-
-
-def last_session() -> Optional[str]:
-    with _lock:
-        return _last_session
 
 
 def text(content: Any) -> str:
