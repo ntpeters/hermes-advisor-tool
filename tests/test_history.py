@@ -74,14 +74,14 @@ def test_session_end_hooks_drop_and_compaction_rekeys():
 
 def test_caps_count_per_turn_and_per_session():
     history.begin_turn("s", [_user("go")])
-    assert history.try_spend("s", turn_cap=2, session_cap=3) is None
-    assert history.try_spend("s", turn_cap=2, session_cap=3) is None
-    assert "per-turn" in history.try_spend("s", turn_cap=2, session_cap=3)
+    assert history.try_spend("s", turn_cap=2, session_cap=0) is None
+    assert history.try_spend("s", turn_cap=2, session_cap=0) is None
+    assert "per-turn" in history.try_spend("s", turn_cap=2, session_cap=0)
+    assert history.try_spend("s", turn_cap=None, session_cap=0) is None  # a command: not per turn
     history.begin_turn("s", [_user("go"), _user("again")])
-    assert history.try_spend("s", turn_cap=2, session_cap=3) is None
+    assert history.snapshot("s").turn_calls == 0 and history.snapshot("s").session_calls == 3
     assert "session limit" in history.try_spend("s", turn_cap=2, session_cap=3)
-    history.refund("s")
-    assert history.try_spend("s", turn_cap=0, session_cap=3) is None
+    assert history.snapshot("s").session_calls == 3  # a refusal counts nothing
 
 
 @pytest.mark.parametrize("payload", [

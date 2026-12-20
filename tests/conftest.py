@@ -114,18 +114,17 @@ def ctx() -> FakeCtx:
 
 
 @pytest.fixture
-def bound(ctx: FakeCtx) -> Any:
-    """A FakeCtx the plugin is registered on, with an advisor model configured."""
+def bound(ctx: FakeCtx, monkeypatch: pytest.MonkeyPatch) -> Any:
+    """A FakeCtx the plugin is registered on, with an advisor model configured. Patches go
+    through monkeypatch, so they unwind in order with a test's own."""
     import dataclasses
 
     config, llm = module("config"), module("llm")
-    original_load = config.load
     PKG.register(ctx)
     ctx.granted.add(llm.MODEL_GRANT)  # the configured model is an override
     settings = dataclasses.replace(config.DEFAULTS, model="big-model")
-    config.load = lambda: settings
+    monkeypatch.setattr(config, "load", lambda: settings)
     yield ctx
-    config.load = original_load
     llm.bind(None)
 
 
@@ -133,3 +132,10 @@ def bound(ctx: FakeCtx) -> Any:
 def no_real_config(monkeypatch):
     """No test reads the machine's Hermes config: settings come from the test."""
     monkeypatch.setattr(module("config"), "config_source", dict)
+
+
+@pytest.fixture(autouse=True)
+def unbind_host():
+    """Whatever a test registered on, the next one starts with no host bound."""
+    yield
+    module("llm").bind(None)

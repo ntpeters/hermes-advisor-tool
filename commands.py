@@ -71,6 +71,13 @@ def status(session_id: str = "", sender: str = "") -> str:
         f"  allowed users: {len(s.allowed_users) or 'anyone'}; gate platforms: {', '.join(s.platforms) or 'all'}",
         _gate_line(s.gate),
     ]
+    st = advisor.STATS
+    if st.calls:
+        lines.append(f"Calls since load: {st.calls} ({st.failures} failed, {st.nonconforming} non-conforming replies)"
+                     + (f"; last {st.last_latency_ms} ms, brief {st.last_brief_tokens} tokens"
+                        if st.last_latency_ms is not None else ""))
+    else:
+        lines.append("Calls since load: none")
     lines += [f"Problem: {p}" for p in s.problems]
     return "\n".join(lines)
 
@@ -90,7 +97,7 @@ def handle_slash(raw_args: str, session_id: str = "", platform: str = "", source
         advisor.check_ready(s, history.model(session_id))
     except advisor.NotConfiguredError as exc:
         return f"advisor not available: {exc}"
-    denied = limits.permit(session_id, s)
+    denied = limits.permit(session_id, s, path="command", sender=sender)
     if denied:
         return f"advisor: {denied}"
     try:

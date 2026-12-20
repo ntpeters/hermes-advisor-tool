@@ -139,26 +139,21 @@ def snapshot(session_id: str | None) -> Session | None:
         return out
 
 
-def try_spend(session_id: str | None, *, turn_cap: int, session_cap: int) -> str | None:
-    """Count one advisor call against this session's caps (0 = unlimited), or say why not."""
+def try_spend(session_id: str | None, *, turn_cap: int | None, session_cap: int) -> str | None:
+    """Count one advisor call for this session, or say which cap refuses it (counting nothing).
+
+    ``turn_cap`` None: the call does not count against the turn (the /advisor command).
+    0 means unlimited for either cap. Every call counts toward the session total."""
     with _lock:
         s = _session(session_id) if session_id else Session()
         if turn_cap and s.turn_calls >= turn_cap:
             return f"advisor per-turn limit reached ({turn_cap} per turn)"
         if session_cap and s.session_calls >= session_cap:
             return f"advisor session limit reached ({session_cap} per session)"
-        s.turn_calls += 1
+        if turn_cap is not None:
+            s.turn_calls += 1
         s.session_calls += 1
     return None
-
-
-def refund(session_id: str | None) -> None:
-    """Undo try_spend when a later check refused the call."""
-    with _lock:
-        s = _sessions.get(session_id or "")
-        if s is not None:
-            s.turn_calls = max(0, s.turn_calls - 1)
-            s.session_calls = max(0, s.session_calls - 1)
 
 
 def drop(*session_ids: str) -> None:
