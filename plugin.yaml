@@ -1,22 +1,97 @@
-name: advisor
+name: hermes-advisor-tool
 version: 0.1.1
 description: >
-  Advisor strategy for Hermes: run your chat on a cheap/low-effort model and
-  consult a stronger model (e.g. Opus at high effort) only when a turn needs it.
-  The main model can call the `advisor` tool; an optional Jev (TypeSafe) gate
-  auto-escalates hard or high-stakes turns. Never switches the main model, so
-  prompt caching is untouched.
+  Advisor strategy for Hermes: the main model consults a larger advisor model, such as a
+  locally hosted open-weight one, only at decision points. Never switches the main model,
+  so its prompt cache stays warm.
 author: superlowburn
 license: MIT
 homepage: https://github.com/superlowburn/hermes-advisor
-tags: [advisor, routing, cost, opus, jev]
+tags: [advisor, routing, cost]
 provides_tools:
   - advisor
 provides_hooks:
   - pre_llm_call
-requires_env:
-  - name: TYPESAFE_API_KEY
-    description: Optional. Enables Jev auto-escalation (mode auto/nudge). Without it only the advisor tool and /advisor work.
-    url: https://console.typesafe.ai/keys
-    secret: true
-    optional: true
+config_schema:
+  enabled:
+    type: bool
+    default: true
+    label: Enabled
+    description: Master switch. When off, the advisor tool stays registered and answers that it is disabled.
+  model:
+    type: str
+    default: ""
+    label: Advisor model
+    description: >
+      Model the advisor runs on. Empty, or the main model, counts as not configured unless
+      auxiliary.advisor sets one. Needs the llm.model_override capability.
+  provider:
+    type: str
+    default: ""
+    label: Advisor provider
+    description: Hermes provider for the advisor; empty uses the main provider. Needs llm.provider_override.
+  reasoning_effort:
+    type: str
+    default: high
+    choices: [none, minimal, low, medium, high, xhigh, max]
+    label: Reasoning effort
+    description: Passed to the advisor; none omits it.
+  max_tokens:
+    type: int
+    default: 2048
+    label: Max tokens
+    description: Advisor output cap, reasoning included.
+  timeout_s:
+    type: float
+    default: 180
+    label: Timeout (seconds)
+    description: Advisor call timeout. A local model may need time to load.
+  context_budget_tokens:
+    type: int
+    default: 12000
+    label: Brief size (tokens)
+    description: Size of the brief sent to the advisor, at about 4 characters per token.
+  max_suggestions:
+    type: int
+    default: 5
+    label: Max suggestions
+    description: Upper bound on the advisor's ranked items.
+  max_per_turn:
+    type: int
+    default: 3
+    label: Calls per turn
+    description: Advisor calls per user turn, tool and auto together; 0 is unlimited.
+  max_per_hour:
+    type: int
+    default: 20
+    label: Calls per hour
+    description: Advisor calls per sender per hour; 0 is unlimited.
+  max_per_session:
+    type: int
+    default: 0
+    label: Calls per session
+    description: Soft cap per session; 0 is unlimited. When reached, auto calls stop and the tool and command keep working.
+  platforms:
+    type: list
+    default: []
+    label: Gate platforms
+    description: Run the gate only on these platforms, e.g. [telegram]; empty means all.
+  allowed_users:
+    type: list
+    default: []
+    label: Allowed users
+    description: Sender IDs allowed to use the advisor; empty means anyone the gateway admits. Local sessions are always allowed.
+  gate:
+    type: dict
+    default: {mode: "off"}
+    label: Decision gate
+    description: >
+      Optional per-message gate: mode (off, nudge, auto), base_url, api_key_env, provider,
+      model, score_mode (binary, logprob), threshold, min_message_chars, max_input_chars,
+      timeout_s, reasoning. With it on, each user message over min_message_chars is sent to
+      the gate's model.
+  debug:
+    type: bool
+    default: false
+    label: Debug dumps
+    description: Write each brief and raw advisor reply under the plugin's data directory.

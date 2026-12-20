@@ -11,15 +11,18 @@ _history: "OrderedDict[str, List[Any]]" = OrderedDict()
 _last_session: Optional[str] = None
 _MAX_SESSIONS = 64
 _senders: Dict[str, str] = {}
+_models: Dict[str, str] = {}
 
 
-def remember(session_id: str, messages: List[Any], sender_id: str = "") -> None:
+def remember(session_id: str, messages: List[Any], sender_id: str = "", model: str = "") -> None:
     global _last_session
     if not session_id:
         return
     with _lock:
         if sender_id:
             _senders[session_id] = str(sender_id)
+        if model:
+            _models[session_id] = str(model)
         _history[session_id] = messages
         _history.move_to_end(session_id)
         _last_session = session_id
@@ -36,6 +39,12 @@ def recall(session_id: Optional[str]) -> List[Any]:
 def sender(session_id: Optional[str]) -> str:
     with _lock:
         return _senders.get(session_id or "", "")
+
+
+def model(session_id: Optional[str]) -> str:
+    """The executor model this session last ran on ("" before its first turn)."""
+    with _lock:
+        return _models.get(session_id or "", "")
 
 
 def last_session() -> Optional[str]:

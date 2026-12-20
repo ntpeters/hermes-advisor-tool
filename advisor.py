@@ -24,8 +24,8 @@ ADVISOR_SYSTEM = (
 
 
 def consult(question: str, messages: List[Any], *, purpose: str) -> Dict[str, Any]:
-    s = config.settings()
-    transcript = brief.render_transcript(messages, int(s["transcript_chars"]))
+    s = config.load()
+    transcript = brief.render_transcript(messages, s.context_budget_tokens * 4)
     user = (f"<transcript>\n{transcript or '(empty)'}\n</transcript>\n\n"
             f"<executor_question>\n{question.strip() or 'What should I do next?'}\n</executor_question>")
     t0 = time.monotonic()
@@ -38,7 +38,7 @@ def consult(question: str, messages: List[Any], *, purpose: str) -> Dict[str, An
 
 def handle_tool(args: Dict[str, Any], session_id: Optional[str] = None, **_: Any) -> str:
     question = str((args or {}).get("question", ""))
-    denied = limits.permit(session_id, config.settings())
+    denied = limits.permit(session_id, config.load())
     if denied:
         return json.dumps({"error": f"{denied}. Continue on your own judgment."})
     try:

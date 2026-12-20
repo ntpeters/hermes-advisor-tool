@@ -1,16 +1,18 @@
 """Advisor strategy for Hermes Agent.
 
-A cheap executor model runs the conversation. When a turn needs real judgment, a
-stronger *advisor* model reads the transcript and returns short guidance. The
-executor keeps the turn; the main model is never swapped, so the cached prompt
-prefix survives (Hermes' core invariant).
+The main (executor) model runs the conversation. At decision points it consults a larger
+advisor model, which reads a compact brief of the session and returns ranked suggestions or
+``No suggestions.``. The executor keeps the turn and its model never changes, so its cached
+prompt prefix survives.
 
 Three entry points:
   * ``advisor`` tool       the executor asks for advice itself
-  * ``/advisor <q>``       you ask, from any surface
-  * Jev gate (pre_llm_call) classifies each user message; above the threshold it
-    either nudges the executor to call the tool (``nudge``) or fetches the advice
-    up front and injects it into the turn (``auto``)
+  * ``/advisor <q>``       the user asks, from any surface
+  * the gate               optional: a decision model reads each user message and either nudges
+                           the executor to call the tool (``nudge``) or fetches the advice first
+                           and injects it into the turn (``auto``)
+
+This module only registers; the logic lives in the sibling modules.
 """
 
 from __future__ import annotations

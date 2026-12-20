@@ -1,7 +1,8 @@
-"""Upstream v0.1.1 behaviour, pinned before the refactor changes it."""
+"""Upstream v0.1.1 behaviour that carries over: the history store, permit() and the command."""
 
 from __future__ import annotations
 
+import dataclasses
 import json
 
 from conftest import PKG, FakeCtx, module
@@ -17,7 +18,7 @@ llm = module("llm")
 
 
 def _settings(**over):
-    return lambda: {**config.DEFAULTS, **over}
+    return lambda: dataclasses.replace(config.DEFAULTS, **over)
 
 
 def test_register_wires_tool_hook_and_command(ctx: FakeCtx):
@@ -55,35 +56,8 @@ def test_message_text_handles_parts_and_images():
     assert history.text(None) == ""
 
 
-def test_gate_off_and_short_messages_never_score(monkeypatch):
-    calls = []
-    monkeypatch.setattr(gate, "jev_score", lambda text: calls.append(text) or 0.99)
-    monkeypatch.setattr(config, "settings", _settings(mode="off"))
-    assert gate.on_pre_llm_call("s1", "please redesign the whole billing system", []) is None
-    monkeypatch.setattr(config, "settings", _settings(mode="nudge"))
-    assert gate.on_pre_llm_call("s1", "ok thanks", []) is None
-    assert calls == []
-
-
-def test_nudge_and_auto(monkeypatch):
-    monkeypatch.setattr(gate, "jev_score", lambda text: 0.9)
-    monkeypatch.setattr(config, "settings", _settings(mode="nudge"))
-    out = gate.on_pre_llm_call("s2", "should we migrate prod database to postgres tonight?",
-                               [{"role": "user", "content": "hi"}])
-    assert "advisor" in out["context"]
-    monkeypatch.setattr(config, "settings", _settings(mode="auto"))
-    monkeypatch.setattr(llm, "call_model", lambda s, m, p: ("Do a dry run first.", "big-model"))
-    out = gate.on_pre_llm_call("s2", "should we migrate prod database to postgres tonight?", [])
-    assert "Do a dry run first." in out["context"]
-
-
-def test_gate_fails_open(monkeypatch):
-    monkeypatch.setattr(gate, "jev_score", lambda text: None)
-    monkeypatch.setattr(config, "settings", _settings(mode="auto"))
-    assert gate.on_pre_llm_call("s3", "a long and quite complicated request here", []) is None
-
-
 def test_tool_uses_session_history_and_reports_errors(monkeypatch):
+    monkeypatch.setattr(config, "load", _settings())
     seen = {}
     history.remember("s4", [{"role": "user", "content": "context-marker"}])
 
@@ -104,7 +78,7 @@ def test_tool_uses_session_history_and_reports_errors(monkeypatch):
 
 def test_permit_allowlist_and_hourly_cap(monkeypatch):
     monkeypatch.setattr(limits, "_usage", {})
-    s = {**config.DEFAULTS, "allowed_users": ["alice"], "max_per_hour": 2}
+    s = dataclasses.replace(config.DEFAULTS, allowed_users=("alice",), max_per_hour=2)
     history.remember("out", [], "mallory")
     assert "restricted" in limits.permit("out", s)
     history.remember("in", [], "alice")
@@ -114,13 +88,13 @@ def test_permit_allowlist_and_hourly_cap(monkeypatch):
     # Local sessions carry no sender id: they are the operator, allowed past the list.
     history.remember("local1", [])
     assert limits.permit("local1", s) is None
-    assert limits.permit("local1", {**s, "max_per_hour": 0}) is None
+    assert limits.permit("local1", dataclasses.replace(s, max_per_hour=0)) is None
 
 
 def test_tool_respects_allowlist_and_cap(monkeypatch):
     monkeypatch.setattr(limits, "_usage", {})
     monkeypatch.setattr(llm, "call_model", lambda s, m, p: ("ok", "big-model"))
-    monkeypatch.setattr(config, "settings", _settings(allowed_users=["alice"], max_per_hour=1))
+    monkeypatch.setattr(config, "load", _settings(allowed_users=("alice",), max_per_hour=1))
     history.remember("tool-out", [], "mallory")
     assert "restricted" in json.loads(advisor.handle_tool({"question": "q"}, session_id="tool-out"))["error"]
     history.remember("tool-in", [], "alice")
@@ -130,9 +104,10 @@ def test_tool_respects_allowlist_and_cap(monkeypatch):
 
 def test_command_parsing(monkeypatch):
     monkeypatch.setattr(limits, "_usage", {})
-    monkeypatch.setattr(config, "settings", _settings())
+    monkeypatch.setattr(config, "load", _settings())
     for word in ("status", "config", "  status  "):
-        assert commands.handle_slash(word).startswith("advisor: ")
+        assert commands.handle_slash(word).startswith("Advisor: ")
+    assert commands.handle_slash("help").startswith("Usage:")
     asked = []
     monkeypatch.setattr(llm, "call_model", lambda s, m, p: asked.append(m[1]["content"]) or ("plan", "big-model"))
     reply = commands.handle_slash("  is this safe?  ")
