@@ -1,0 +1,5 @@
+# Development packages for the Hermes advisor plugin: none.
+#
+# The plugin uses only the Python standard library and the Hermes process it is loaded
+# into, so it has no -devel packages and no Python dependencies to install. The tools
+# that check it are in tools.txt.

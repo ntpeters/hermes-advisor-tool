@@ -1,0 +1,12 @@
+# Tools needed to develop and check the Hermes advisor plugin. Safe to remove when done:
+#   install: sudo dnf install $(grep -v '^#' tools.txt)
+#   remove:  sudo dnf remove  $(grep -v '^#' tools.txt)
+#
+# The tests.
+python3-pytest
+# The checkers (README.md, "Development").
+ruff
+python3-mypy
+python3-coverage
+# `hermes plugins validate` and a live test need Hermes Agent itself, which is not a
+# Fedora package: install it as its own README says.
