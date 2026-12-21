@@ -23,7 +23,9 @@ from . import history
 
 CHARS_PER_TOKEN = 4
 STAGES = ("plan", "stuck", "verify", "risk")
-CONTEXT_LIMIT = 4000         # characters of the executor's own context string
+# Characters of the executor's own context string, often a draft answer to check: about 2,000
+# words. Longer ones keep their beginning and end, with a marker for the middle.
+CONTEXT_LIMIT = 12000
 # Shares of the budget. Task and Prior advice are caps; the other three split what is left
 # in these proportions, and what one leaves unused flows to Key evidence, then Recent activity.
 TASK_SHARE = 0.10

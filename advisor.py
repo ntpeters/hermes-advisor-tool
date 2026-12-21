@@ -240,7 +240,7 @@ def handle_tool(args: object, session_id: str | None = None, **_: object) -> str
     args = args if isinstance(args, dict) else {}
     question = str(args.get("question") or "")
     stage = str(args.get("stage") or "").strip().lower()
-    context = str(args.get("context") or "")[: brief.CONTEXT_LIMIT]
+    context = str(args.get("context") or "")  # the brief clips it, with a marker
     try:
         s = config.load()
         check_ready(s, history.model(session_id))

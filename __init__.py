@@ -65,7 +65,8 @@ TOOL_SCHEMA: dict[str, Any] = {
             },
             "context": {
                 "type": "string",
-                "description": "Optional: the details you consider most relevant (up to 4,000 characters).",
+                "description": ("Optional: the details you consider most relevant, such as your draft "
+                                "(up to 12,000 characters)."),
             },
         },
         "required": ["question"],

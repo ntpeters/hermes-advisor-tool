@@ -117,10 +117,16 @@ def test_no_retry_on_timeout(bound):
     assert advisor.STATS.failures == 1
 
 
-def test_context_is_capped(bound):
-    advisor.handle_tool({"question": "q", "context": "k" * 10000}, session_id="s")
+def test_long_context_keeps_both_ends_with_a_marker(bound):
+    draft = "OPENING " + "k" * 20000 + " CLOSING"
+    advisor.handle_tool({"question": "check my draft", "context": draft}, session_id="s")
     content = bound.llm.calls[0]["messages"][1]["content"]
-    assert "k" * 3000 in content and "k" * 4001 not in content
+    assert "OPENING" in content and "CLOSING" in content and "chars omitted]" in content
+    assert "k" * 7000 in content  # most of the 12,000-character allowance arrives
+    assert "k" * 12001 not in content
+    bound.llm.replies = ["No suggestions."]
+    advisor.handle_tool({"question": "q", "context": "short draft"}, session_id="s")
+    assert "short draft" in bound.llm.calls[1]["messages"][1]["content"]
 
 
 def test_handler_never_raises(bound, monkeypatch):
