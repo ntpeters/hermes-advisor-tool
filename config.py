@@ -33,6 +33,12 @@ REASONING_EFFORTS = ("", "none", "minimal", "low", "medium", "high", "xhigh", "m
 _ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 # Hermes' plugins.hook_callback_timeout default: pre_llm_call callbacks running longer are abandoned.
 HOOK_TIMEOUT_DEFAULT_S = 30.0
+# What the gate escalates: one sentence of its prompt (gate.py), after the question itself.
+GATE_CRITERIA = (
+    "That means hard reasoning, ambiguous requirements, architecture, a debugging dead-end, a detailed answer "
+    "that needs deep world knowledge, or an irreversible or high-stakes action."
+)
+CRITERIA_LIMIT_CHARS = 1000
 
 
 @dataclass(frozen=True)
@@ -48,6 +54,7 @@ class GateSettings:
     max_input_chars: int = 6000
     timeout_s: float = 4.0
     reasoning: bool = False
+    criteria: str = GATE_CRITERIA
     # Endpoint route only.
     extra_body: Mapping[str, Any] = field(default_factory=dict, hash=False)  # a dict has no hash
     ca_file: str = ""
@@ -193,6 +200,17 @@ class _Reader:
             return {}
         return dict(value)
 
+    def sentence(self, key: str, default: str, limit: int) -> str:
+        value = self.data.get(key)
+        if value is None:
+            return default
+        if isinstance(value, str) and 0 < len(value.strip()) < limit:
+            return value.strip()
+        got = f"{len(value.strip())} characters" if isinstance(value, str) else type(value).__name__
+        self.problems.append(f"{self.prefix}{key}: expected a non-empty string under {limit:,} characters, "
+                             f"got {got}; using the default")
+        return default
+
     def readable_file(self, key: str) -> str:
         path = self.text(key, "")
         if not path:
@@ -296,6 +314,7 @@ def from_mapping(raw: Mapping[str, Any]) -> Settings:
         max_input_chars=g.integer("max_input_chars", gd.max_input_chars, 1),
         timeout_s=g.number("timeout_s", gd.timeout_s, 0.1, 600.0),
         reasoning=g.flag("reasoning", default=gd.reasoning),
+        criteria=g.sentence("criteria", gd.criteria, CRITERIA_LIMIT_CHARS),
         extra_body=g.fields("extra_body"),
         ca_file=g.readable_file("ca_file"),
     )

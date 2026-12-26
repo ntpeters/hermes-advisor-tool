@@ -106,9 +106,10 @@ config_schema:
     description: >
       Optional per-message gate: mode (off, nudge, auto), base_url, api_key_env, provider,
       model, score_mode (binary, logprob), threshold, min_message_chars, max_input_chars,
-      timeout_s, reasoning. For a base_url endpoint only: extra_body (a mapping of extra
-      request fields, e.g. reasoning_effort) and ca_file (path of a CA bundle, for a private
-      CA). With it on, each user message over min_message_chars is sent to the gate's model.
+      timeout_s, reasoning, criteria (a sentence saying which messages to escalate). For a
+      base_url endpoint only: extra_body (a mapping of extra request fields, e.g.
+      reasoning_effort) and ca_file (path of a CA bundle, for a private CA). With it on, each
+      user message over min_message_chars is sent to the gate's model.
   debug:
     type: bool
     default: false

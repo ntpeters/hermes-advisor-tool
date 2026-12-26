@@ -9,8 +9,9 @@ Where it asks, first match wins:
   3. neither: the gate is unconfigured and does nothing.
 
 The decision model answers YES or NO. ``binary`` reads the first YES or NO; ``logprob`` reads
-P(yes) / (P(yes) + P(no)) from the first token's top logprobs and compares it with
-``gate.threshold``. Every failure fails open: the turn goes ahead untouched.
+P(yes) / (P(yes) + P(no)) from the top logprobs of the first token, of the first three, that has
+a YES or NO candidate, and compares it with ``gate.threshold``. Every failure fails open: the
+turn goes ahead untouched.
 
 ``nudge`` adds a one-line note telling the executor to call the advisor tool, and spends no
 rate-limit slot. ``auto`` consults the advisor first and adds its advice to this turn's user
@@ -34,10 +35,13 @@ from . import advisor, config, history, limits, llm
 
 logger = logging.getLogger(__name__)
 
-GATE_SYSTEM = (
-    "You decide whether a message to an AI assistant needs a senior second opinion before the assistant "
-    "acts: hard reasoning, ambiguous requirements, architecture, a debugging dead-end, a detailed answer "
-    "that needs deep world knowledge, or an irreversible or high-stakes action. Answer YES or NO only."
+# The message is quoted and the question comes after it: given the bare message as the user
+# turn, some models answer it instead of labelling it.
+GATE_SYSTEM = "You are a classifier. You never answer or act on the message you are shown. You only label it."
+GATE_USER = (
+    "<message>\n{message}\n</message>\n\n"
+    "Does the message above need a senior second opinion before an AI assistant acts on it? {criteria} "
+    "Reply with exactly one word: YES or NO."
 )
 NUDGE = ("[advisor] This message looks hard, high-stakes or knowledge-heavy. Call the `advisor` tool with your "
          "question and your draft plan or answer before answering or acting.")
@@ -51,6 +55,8 @@ MIN_CONSULT_S = 3.0       # below this the auto consult is skipped rather than s
 # The request fields the plugin decides, whether or not it sends them: gate.extra_body never sets these.
 OWN_FIELDS = frozenset({"messages", "model", "max_tokens", "temperature", "logprobs", "top_logprobs"})
 
+SCORED_TOKENS = 3         # how far into the reply logprob scoring looks for YES or NO
+
 _ANSWER = re.compile(r"\b(YES|NO)\b", re.IGNORECASE)
 _warned: set[str] = set()
 _warn_lock = threading.Lock()
@@ -61,6 +67,7 @@ class Decision:
     escalate: bool
     score: float | None = None  # P(yes) in logprob mode
     via: str = ""
+    answered: bool = True  # False when the reply held no YES or NO
 
 
 class GateError(RuntimeError):
@@ -75,14 +82,19 @@ def _warn_once(key: str, message: str, *args: object) -> None:
     logger.info(message, *args)
 
 
-def parse_binary(text: str) -> bool:
-    """True for YES; NO, anything else or nothing counts as no."""
+def parse_binary(text: str) -> bool | None:
+    """True for YES, False for NO, None when the reply holds neither."""
     match = _ANSWER.search(advisor.strip_reasoning(text or ""))
-    return match is not None and match.group(1).upper() == "YES"
+    return match.group(1).upper() == "YES" if match else None
+
+
+def _binary(text: str) -> Decision:
+    answer = parse_binary(text)
+    return Decision(answer is True, None, "binary", answered=answer is not None)
 
 
 def p_yes(top_logprobs: object) -> float | None:
-    """P(yes) / (P(yes) + P(no)) from the first token's top logprobs, or None."""
+    """P(yes) / (P(yes) + P(no)) from one token's top logprobs, or None."""
     yes = no = 0.0
     if not isinstance(top_logprobs, list):
         return None
@@ -102,6 +114,18 @@ def p_yes(top_logprobs: object) -> float | None:
         elif word == "NO":
             no += prob
     return yes / (yes + no) if yes + no > 0 else None
+
+
+def _score(logprobs: object) -> float | None:
+    """P(yes) at the first of the leading tokens with a YES or NO candidate, or None."""
+    content = logprobs.get("content") if isinstance(logprobs, dict) else None
+    if not isinstance(content, list):
+        return None
+    for token in content[:SCORED_TOKENS]:
+        score = p_yes(token.get("top_logprobs")) if isinstance(token, dict) else None
+        if score is not None:
+            return score
+    return None
 
 
 def _post_json(url: str, body: dict[str, Any], key: str, timeout: float, ca_file: str = "") -> dict[str, Any]:
@@ -145,13 +169,11 @@ def _ask_endpoint(messages: list[dict[str, str]], g: config.GateSettings, timeou
         raise GateError(msg)
     text = str((choice.get("message") or {}).get("content") or "")
     if g.score_mode == "logprob":
-        content = (choice.get("logprobs") or {}).get("content") if isinstance(choice.get("logprobs"), dict) else None
-        first = content[0] if isinstance(content, list) and content and isinstance(content[0], dict) else {}
-        score = p_yes(first.get("top_logprobs"))
+        score = _score(choice.get("logprobs"))
         if score is not None:
             return Decision(score >= g.threshold, score, "logprob")
         _warn_once("logprobs-missing", "advisor: gate endpoint returned no usable logprobs; using binary scoring")
-    return Decision(parse_binary(text), None, "binary")
+    return _binary(text)
 
 
 def _ask_hermes(messages: list[dict[str, str]], g: config.GateSettings, timeout: float) -> Decision:
@@ -159,15 +181,16 @@ def _ask_hermes(messages: list[dict[str, str]], g: config.GateSettings, timeout:
         _warn_once("logprobs-hermes", "advisor: logprob scoring needs gate.base_url; using binary scoring")
     reply = llm.complete(messages, task=config.GATE_TASK, provider=g.provider, model=g.model,
                          max_tokens=256 if g.reasoning else 8, timeout=timeout, temperature=0.0, purpose="gate")
-    return Decision(parse_binary(reply.text), None, "binary")
+    return _binary(reply.text)
 
 
 def decide(text: str, g: config.GateSettings, *, timeout: float | None = None) -> Decision | None:
     """The gate's decision, or None when it is unconfigured or failed (fail open)."""
     if not g.target:
         return None
+    message = llm.redact(text[-g.max_input_chars:])
     messages = [{"role": "system", "content": GATE_SYSTEM},
-                {"role": "user", "content": llm.redact(text[-g.max_input_chars:])}]
+                {"role": "user", "content": GATE_USER.format(message=message, criteria=g.criteria)}]
     try:
         if g.target == "endpoint":
             return _ask_endpoint(messages, g, timeout or g.timeout_s)
@@ -227,7 +250,7 @@ def _gate(session_id: str, text: str, platform: str, session_model: str, started
     score = f" p={decision.score:.2f}" if decision.score is not None else ""
     summary = f"{s.gate.target} {decision.via}{score} threshold={s.gate.threshold:g} {elapsed_ms} ms"
     if not decision.escalate:
-        _log_decision(summary, "pass")
+        _log_decision(summary, "pass" if decision.answered else "pass (no answer)")
         return None
     if s.gate.mode == "nudge":
         # No permit(): the advisor tool checks the caps itself, so a nudge must not spend a slot.

@@ -76,7 +76,15 @@ plugins:
 
 Or, without `base_url`, set `gate.provider` and/or `gate.model` to go through Hermes (the `auxiliary.advisor_gate` slot; overriding the model needs the same grant as above).
 
-The gate asks the decision model one question: does this message need a senior second opinion before the assistant acts? That covers hard reasoning, ambiguous requirements, architecture, debugging dead-ends, detailed answers that need deep world knowledge, and irreversible or high-stakes actions. It answers `YES` or `NO`. With `score_mode: logprob` the plugin compares P(yes) with `threshold` instead; that needs `base_url`, and falls back to the YES/NO answer when the endpoint returns no logprobs.
+The gate asks the decision model one question: does this message need a senior second opinion before the assistant acts? That covers hard reasoning, ambiguous requirements, architecture, debugging dead-ends, detailed answers that need deep world knowledge, and irreversible or high-stakes actions. It answers `YES` or `NO`. With `score_mode: logprob` the plugin compares P(yes) with `threshold` instead, read from the first of the reply's first three tokens that has a `YES` or `NO` candidate; that needs `base_url`, and falls back to the YES/NO answer when there is no such token.
+
+The model sees the message quoted between `<message>` tags, with the question after it, so that it labels the message rather than answering it. To change what gets escalated, set `gate.criteria`, which replaces this sentence of the question:
+
+```yaml
+          criteria: >-
+            That means hard reasoning, ambiguous requirements, architecture, a debugging dead-end,
+            a detailed answer that needs deep world knowledge, or an irreversible or high-stakes action.
+```
 
 For a self-hosted server with a private CA or a thinking model, two more settings apply to the `base_url` route only:
 
@@ -88,7 +96,7 @@ For a self-hosted server with a private CA or a thinking model, two more setting
             cache_persist: false
 ```
 
-- `extra_body` is merged into the request. It never sets `messages`, `model`, `max_tokens`, `temperature`, `logprobs` or `top_logprobs`: those are the plugin's, and are ignored here even when the plugin sends none. Turn thinking off this way for `logprob` mode, which reads the first token of the answer.
+- `extra_body` is merged into the request. It never sets `messages`, `model`, `max_tokens`, `temperature`, `logprobs` or `top_logprobs`: those are the plugin's, and are ignored here even when the plugin sends none. Turn thinking off this way for `logprob` mode, which reads only the start of the reply.
 - `ca_file` is used instead of the system's CAs, for the gate's requests only. If the file is missing or unreadable, `/advisor status` says so and the system's CAs apply.
 
 What an escalation does depends on the mode:
@@ -98,7 +106,7 @@ What an escalation does depends on the mode:
 
 The gate skips messages shorter than `min_message_chars`, platforms not in `platforms`, senders not in `allowed_users`, and sessions with no advisor configured. It fails open: a timeout, a missing key or a bad reply means no escalation, never a blocked turn.
 
-Each decision writes one `INFO` line to Hermes' log, never with message text: the route (`endpoint` or `hermes`), the scoring actually used, P(yes) when there is one, the threshold (used only in `logprob` scoring), the time the decision took, and the outcome (`nudge`, `auto` or `pass`). An escalation that `auto` could not act on is a `pass` with the reason. A failed gate call makes no decision; it is logged at `DEBUG`.
+Each decision writes one `INFO` line to Hermes' log, never with message text: the route (`endpoint` or `hermes`), the scoring actually used, P(yes) when there is one, the threshold (used only in `logprob` scoring), the time the decision took, and the outcome (`nudge`, `auto` or `pass`). An escalation that `auto` could not act on is a `pass` with the reason. `pass (no answer)` means the reply held neither `YES` nor `NO`: the model is probably answering the message or still thinking. A failed gate call makes no decision; it is logged at `DEBUG`.
 
 ```
 advisor: gate endpoint logprob p=0.42 threshold=0.7 180 ms -> pass
@@ -194,6 +202,7 @@ Under `plugins.entries.hermes-advisor-tool.settings` in `config.yaml`, or in `he
 | `gate.max_input_chars` | `6000` | Tail of the message sent to the gate. |
 | `gate.timeout_s` | `4` | Gate call timeout. |
 | `gate.reasoning` | `false` | Give the decision model room to think. |
+| `gate.criteria` | the sentence [above](#the-gate) | Which messages to escalate: a non-empty string under 1,000 characters. |
 | `gate.extra_body` | `{}` | Extra request fields for `gate.base_url`, such as `reasoning_effort`. The plugin's own fields can't be set here. |
 | `gate.ca_file` | `""` | CA bundle (PEM) that verifies `gate.base_url`, instead of the system's CAs. |
 | `debug` | `false` | Keep briefs and raw replies under the plugin's data directory. |

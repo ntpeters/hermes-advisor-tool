@@ -163,3 +163,15 @@ def test_gate_ca_file_must_be_a_readable_file(monkeypatch, tmp_path):
     monkeypatch.setattr(config.Path, "open", denied)  # not chmod: root reads anything
     s = config.from_mapping(_raw({"gate": {"ca_file": str(ca)}}))
     assert s.gate.ca_file == "" and "gate.ca_file" in s.problems[0]
+
+
+def test_gate_criteria_must_be_a_short_non_empty_string():
+    for good in ("That means anything about money.", "x" * 999):
+        s = config.from_mapping(_raw({"gate": {"criteria": f" {good}\n"}}))
+        assert s.gate.criteria == good and s.problems == ()
+    assert config.from_mapping(_raw({"gate": {"criteria": None}})) == config.DEFAULTS  # a blank key is unset
+    for bad in ("", "  \n", "x" * 1000, 5, ["x"]):
+        s = config.from_mapping(_raw({"gate": {"criteria": bad}}))
+        assert s.gate.criteria == config.GATE_CRITERIA
+        [problem] = s.problems
+        assert "gate.criteria" in problem and "xxx" not in problem
