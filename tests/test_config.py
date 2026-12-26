@@ -133,3 +133,33 @@ def test_a_pasted_key_is_never_echoed(monkeypatch):
     assert any("api_key_env" in p for p in s.problems) and not any("sk-live" in p for p in s.problems)
     monkeypatch.setattr(config, "load", lambda: s)
     assert "sk-live" not in commands.status()
+
+
+def test_gate_extra_body_must_be_a_mapping_with_string_keys():
+    extra = {"reasoning_effort": "none", "cache_persist": False}
+    s = config.from_mapping(_raw({"gate": {"extra_body": extra}}))
+    assert s.gate.extra_body == extra and s.problems == ()
+    for bad in ("sk-live-abc123", ["sk-live-abc123"], {1: "sk-live-abc123"}):
+        s = config.from_mapping(_raw({"gate": {"extra_body": bad}}))
+        assert s.gate.extra_body == {}
+        [problem] = s.problems
+        assert "gate.extra_body" in problem and "sk-live" not in problem
+
+
+def test_gate_ca_file_must_be_a_readable_file(monkeypatch, tmp_path):
+    ca = tmp_path / "ca.pem"
+    ca.write_text("PEM")
+    s = config.from_mapping(_raw({"gate": {"ca_file": str(ca)}}))
+    assert s.gate.ca_file == str(ca) and s.problems == ()
+    for bad in (str(tmp_path / "missing.pem"), str(tmp_path), "nul\0byte", ["x"]):
+        s = config.from_mapping(_raw({"gate": {"ca_file": bad}}))
+        assert s.gate.ca_file == ""
+        [problem] = s.problems
+        assert "gate.ca_file" in problem
+
+    def denied(*_args, **_kw):
+        raise PermissionError
+
+    monkeypatch.setattr(config.Path, "open", denied)  # not chmod: root reads anything
+    s = config.from_mapping(_raw({"gate": {"ca_file": str(ca)}}))
+    assert s.gate.ca_file == "" and "gate.ca_file" in s.problems[0]

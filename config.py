@@ -14,6 +14,7 @@ import re
 import threading
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, TypeVar
 
 T = TypeVar("T")
@@ -47,6 +48,9 @@ class GateSettings:
     max_input_chars: int = 6000
     timeout_s: float = 4.0
     reasoning: bool = False
+    # Endpoint route only.
+    extra_body: Mapping[str, Any] = field(default_factory=dict, hash=False)  # a dict has no hash
+    ca_file: str = ""
 
     @property
     def target(self) -> str:
@@ -179,6 +183,28 @@ class _Reader:
             return tuple(self._bad(key, value, "a list", ()))
         return tuple(str(v).strip() for v in value if str(v).strip())
 
+    def fields(self, key: str) -> dict[str, Any]:
+        value = self.data.get(key)
+        if value is None:
+            return {}
+        if not isinstance(value, Mapping) or not all(isinstance(k, str) for k in value):
+            # Request fields can hold credentials: never echo them.
+            self.problems.append(f"{self.prefix}{key}: expected a mapping with string keys; value not shown")
+            return {}
+        return dict(value)
+
+    def readable_file(self, key: str) -> str:
+        path = self.text(key, "")
+        if not path:
+            return ""
+        try:
+            if Path(path).is_file():
+                with Path(path).open("rb"):
+                    return path
+        except (OSError, ValueError):  # unreadable, or not a path at all (a null byte)
+            pass
+        return self._bad(key, path, "a readable file", "")
+
 
 def _mapping(value: object) -> Mapping[str, Any]:
     return value if isinstance(value, Mapping) else {}
@@ -270,6 +296,8 @@ def from_mapping(raw: Mapping[str, Any]) -> Settings:
         max_input_chars=g.integer("max_input_chars", gd.max_input_chars, 1),
         timeout_s=g.number("timeout_s", gd.timeout_s, 0.1, 600.0),
         reasoning=g.flag("reasoning", default=gd.reasoning),
+        extra_body=g.fields("extra_body"),
+        ca_file=g.readable_file("ca_file"),
     )
     if gate.api_key_env and not _ENV_NAME.match(gate.api_key_env):
         # Likely the key itself pasted in place of its variable's name: never echo it.

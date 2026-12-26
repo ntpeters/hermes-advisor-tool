@@ -5,7 +5,10 @@ from __future__ import annotations
 import dataclasses
 import json
 import math
+import re
+import ssl
 import threading
+import urllib.request
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
@@ -53,8 +56,8 @@ def endpoint(monkeypatch):
     sent = []
     replies = []
 
-    def post(url, body, key, timeout):
-        sent.append({"url": url, "body": body, "key": key, "timeout": timeout})
+    def post(url, body, key, timeout, ca_file=""):
+        sent.append({"url": url, "body": body, "key": key, "timeout": timeout, "ca_file": ca_file})
         reply = replies.pop(0) if replies else _completion("NO")
         if isinstance(reply, BaseException):
             raise reply
@@ -337,3 +340,102 @@ def test_hermes_route_fails_open_quietly_on_sdk_errors(bound, monkeypatch, caplo
         assert _hook() is None
     assert not [r for r in caplog.records if r.levelname in ("WARNING", "ERROR")]
     assert any("failed open: APITimeoutError" in r.getMessage() for r in caplog.records)
+
+
+def test_extra_body_is_merged_under_the_plugins_own_fields(bound, endpoint, monkeypatch):
+    sent, _ = endpoint
+    extra = {"reasoning_effort": "none", "cache_persist": False, "messages": [], "model": "other", "max_tokens": 9999,
+             "temperature": 2, "logprobs": False, "top_logprobs": 20}
+    monkeypatch.setattr(config, "load", lambda: _settings(model="small-gate", score_mode="logprob", extra_body=extra))
+    _hook()
+    body = dict(sent[0]["body"])
+    assert [m["role"] for m in body.pop("messages")] == ["system", "user"]
+    assert body == {"reasoning_effort": "none", "cache_persist": False, "model": "small-gate", "max_tokens": 8,
+                    "temperature": 0, "logprobs": True, "top_logprobs": 5}
+
+
+def test_extra_body_cannot_set_own_fields_the_plugin_leaves_out(bound, endpoint, monkeypatch):
+    sent, _ = endpoint
+    extra = {"model": "other", "logprobs": True, "top_logprobs": 20, "seed": 1}
+    monkeypatch.setattr(config, "load", lambda: _settings(extra_body=extra))  # binary, and no gate.model
+    _hook()
+    assert set(sent[0]["body"]) == {"messages", "max_tokens", "temperature", "seed"}
+
+
+class _Response:
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return None
+
+    def read(self, _limit):
+        return json.dumps(_completion("YES")).encode()
+
+
+def test_ssl_context_is_passed_only_with_a_ca_file(bound, monkeypatch):
+    calls, cafiles = [], []
+    context = object()
+
+    def urlopen(request, **kw):
+        calls.append(kw)
+        return _Response()
+
+    def create(*, cafile):
+        cafiles.append(cafile)
+        return context
+
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(ssl, "create_default_context", create)
+    for over in ({}, {"ca_file": "/ca.pem"}):
+        monkeypatch.setattr(config, "load", lambda over=over: _settings(base_url="https://gate.example/v1", **over))
+        assert _hook() == {"context": gate.NUDGE}
+    assert calls == [{"timeout": 4}, {"timeout": 4, "context": context}]
+    assert cafiles == ["/ca.pem"]
+
+
+def test_a_file_that_is_no_ca_bundle_fails_open(bound, monkeypatch, tmp_path, caplog):
+    bad = tmp_path / "ca.pem"
+    bad.write_text("not a certificate")
+    monkeypatch.setattr(config, "load", lambda: _settings(base_url="https://127.0.0.1:1/v1", ca_file=str(bad)))
+    with caplog.at_level("DEBUG"):
+        assert _hook() is None
+    assert any("failed open: SSLError" in r.getMessage() for r in caplog.records)
+
+
+def _info(caplog):
+    return [r.getMessage() for r in caplog.records if r.levelname == "INFO"]
+
+
+def test_a_pass_is_logged_in_one_line_without_the_message(bound, endpoint, monkeypatch, caplog):
+    _, replies = endpoint
+    monkeypatch.setattr(config, "load", lambda: _settings(score_mode="logprob"))
+    replies.append(_completion("NO", [{"token": "YES", "logprob": math.log(0.25)},
+                                      {"token": "NO", "logprob": math.log(0.75)}]))
+    with caplog.at_level("INFO"):
+        assert _hook() is None
+    [line] = _info(caplog)
+    assert re.fullmatch(r"advisor: gate endpoint logprob p=0\.25 threshold=0\.7 \d+ ms -> pass", line)
+    assert HARD not in caplog.text
+
+
+def test_a_hermes_route_decision_is_logged(bound, monkeypatch, caplog):
+    monkeypatch.setattr(config, "load", lambda: _settings(base_url="", model="tiny"))
+    bound.llm.replies = ["YES"]
+    with caplog.at_level("INFO"):
+        assert _hook() == {"context": gate.NUDGE}
+    [line] = _info(caplog)
+    assert re.fullmatch(r"advisor: gate hermes binary threshold=0\.7 \d+ ms -> nudge", line)
+
+
+def test_auto_logs_one_line_per_decision_capped_or_not(bound, endpoint, monkeypatch, caplog):
+    _, replies = endpoint
+    monkeypatch.setattr(config, "load", lambda: dataclasses.replace(_settings("auto"), max_per_session=1))
+    replies += [_completion("YES")] * 2
+    bound.llm.replies = ["1. [P2] Check - why"]
+    with caplog.at_level("INFO", logger=gate.logger.name):
+        _hook()
+        _hook()
+    first, second = [m for m in _info(caplog) if m.startswith("advisor: gate ")]
+    assert "-> auto (up to " in first
+    assert "-> pass (escalated, but " in second

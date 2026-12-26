@@ -3,6 +3,8 @@
 Where it asks, first match wins:
   1. ``gate.base_url``: an OpenAI-compatible endpoint, called directly at
      ``/chat/completions`` with ``gate.model`` and the key in ``$gate.api_key_env``.
+     ``gate.extra_body`` adds server-specific request fields; ``gate.ca_file`` names a CA
+     bundle to verify the server with.
   2. ``gate.provider`` / ``gate.model``: through Hermes (``auxiliary.advisor_gate``).
   3. neither: the gate is unconfigured and does nothing.
 
@@ -21,6 +23,7 @@ import json
 import logging
 import math
 import re
+import ssl
 import threading
 import time
 import urllib.request
@@ -44,6 +47,9 @@ AUTO_HEADER = ("[Advisor guidance for this message, escalated automatically by t
                "not write this. From {model}.]")
 HOOK_MARGIN_S = 2.0       # left of plugins.hook_callback_timeout after the auto consult
 MIN_CONSULT_S = 3.0       # below this the auto consult is skipped rather than started
+
+# The request fields the plugin decides, whether or not it sends them: gate.extra_body never sets these.
+OWN_FIELDS = frozenset({"messages", "model", "max_tokens", "temperature", "logprobs", "top_logprobs"})
 
 _ANSWER = re.compile(r"\b(YES|NO)\b", re.IGNORECASE)
 _warned: set[str] = set()
@@ -98,9 +104,9 @@ def p_yes(top_logprobs: object) -> float | None:
     return yes / (yes + no) if yes + no > 0 else None
 
 
-def _post_json(url: str, body: dict[str, Any], key: str, timeout: float) -> dict[str, Any]:
+def _post_json(url: str, body: dict[str, Any], key: str, timeout: float, ca_file: str = "") -> dict[str, Any]:
     """POST JSON with the standard library. The key goes in an unredirected header, so a
-    redirect never carries it to another host."""
+    redirect never carries it to another host. ``ca_file`` replaces the system's CAs."""
     if not url.lower().startswith(("http://", "https://")):
         msg = "gate.base_url must be an http(s) URL"
         raise GateError(msg)
@@ -109,7 +115,9 @@ def _post_json(url: str, body: dict[str, Any], key: str, timeout: float) -> dict
         headers={"Content-Type": "application/json", "Accept": "application/json"})
     if key:
         request.add_unredirected_header("Authorization", f"Bearer {key}")
-    with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310
+    # Without a context, urlopen verifies against the system's CAs.
+    tls: dict[str, Any] = {"context": ssl.create_default_context(cafile=ca_file)} if ca_file else {}
+    with urllib.request.urlopen(request, timeout=timeout, **tls) as response:  # noqa: S310
         data = json.loads(response.read(1_000_000))
     if not isinstance(data, dict):
         msg = "gate endpoint returned non-object JSON"
@@ -124,12 +132,13 @@ def _ask_endpoint(messages: list[dict[str, str]], g: config.GateSettings, timeou
         if not key:
             msg = f"${g.api_key_env} is not set"
             raise GateError(msg)
-    body: dict[str, Any] = {"messages": messages, "max_tokens": 256 if g.reasoning else 8, "temperature": 0}
+    body: dict[str, Any] = {k: v for k, v in g.extra_body.items() if k not in OWN_FIELDS}
+    body |= {"messages": messages, "max_tokens": 256 if g.reasoning else 8, "temperature": 0}
     if g.model:
         body["model"] = g.model
     if g.score_mode == "logprob":
         body |= {"logprobs": True, "top_logprobs": 5}
-    data = _post_json(f"{g.base_url}/chat/completions", body, key, timeout)
+    data = _post_json(f"{g.base_url}/chat/completions", body, key, timeout, g.ca_file)
     choice = (data.get("choices") or [{}])[0]
     if not isinstance(choice, dict):
         msg = "gate endpoint returned no choices"
@@ -210,31 +219,42 @@ def _gate(session_id: str, text: str, platform: str, session_model: str, started
     gate_timeout = s.gate.timeout_s
     if s.hook_timeout_s:
         gate_timeout = min(gate_timeout, max(s.hook_timeout_s - HOOK_MARGIN_S, 0.5))
+    asked = time.monotonic()
     decision = decide(text, s.gate, timeout=gate_timeout)
-    if decision is None or not decision.escalate:
+    if decision is None:
         return None
+    elapsed_ms = round((time.monotonic() - asked) * 1000)
     score = f" p={decision.score:.2f}" if decision.score is not None else ""
+    summary = f"{s.gate.target} {decision.via}{score} threshold={s.gate.threshold:g} {elapsed_ms} ms"
+    if not decision.escalate:
+        _log_decision(summary, "pass")
+        return None
     if s.gate.mode == "nudge":
         # No permit(): the advisor tool checks the caps itself, so a nudge must not spend a slot.
-        logger.info("advisor: gate%s -> nudge", score)
+        _log_decision(summary, "nudge")
         return {"context": NUDGE}
-    return _auto(s, session_id, score, started)
+    return _auto(s, session_id, summary, started)
 
 
-def _auto(s: config.Settings, session_id: str, score: str, started: float) -> dict[str, str] | None:
+def _log_decision(summary: str, outcome: str) -> None:
+    """The one INFO line each decision gets. Never any message text."""
+    logger.info("advisor: gate %s -> %s", summary, outcome)
+
+
+def _auto(s: config.Settings, session_id: str, summary: str, started: float) -> dict[str, str] | None:
     # Hermes abandons a pre_llm_call callback that runs past plugins.hook_callback_timeout, then
     # skips the callback, for every session, for a back-off window: the history capture too. So
     # the whole auto consult, retry included, must end before that limit.
     deadline = started + s.hook_timeout_s - HOOK_MARGIN_S if s.hook_timeout_s else None
     left = s.timeout_s if deadline is None else min(s.timeout_s, deadline - time.monotonic())
     if left < MIN_CONSULT_S:
-        logger.info("advisor: gate%s but too little of plugins.hook_callback_timeout is left for auto", score)
+        _log_decision(summary, "pass (escalated, but too little of plugins.hook_callback_timeout is left for auto)")
         return None
     denied = limits.permit(session_id, s, path="auto")
     if denied:
-        logger.info("advisor: gate%s but %s", score, denied)
+        _log_decision(summary, f"pass (escalated, but {denied})")
         return None
-    logger.info("advisor: gate%s -> auto (up to %.0f s)", score, left)
+    _log_decision(summary, f"auto (up to {left:.0f} s)")
     try:
         result = advisor.consult(session_id, AUTO_QUESTION, stage="plan", purpose="auto", s=s, deadline=deadline)
     except Exception as exc:  # noqa: BLE001 - fail open
